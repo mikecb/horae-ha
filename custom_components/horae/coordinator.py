@@ -5,24 +5,31 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
 
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .api import HoraeAuthError, HoraeClient, HoraeConnectionError, HoraeError, HoraeRequestError
 from .const import (
+    DEFAULT_NOTIFY,
     DOMAIN,
     EVENT_ANOMALY,
+    EVENT_RECOMMENDATION,
+    NOTIFY_LEVELS,
     POLL_INTERVAL,
     STREAM_RETRY_ABSENT,
     STREAM_RETRY_MAX,
     STREAM_RETRY_MIN,
 )
+from .wording import describe_anomaly
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -34,51 +41,107 @@ class HoraeData:
     health: dict[str, Any] = field(default_factory=dict)
     anomalies: list[dict[str, Any]] = field(default_factory=list)
     rival_sets: dict[int, dict[str, Any]] = field(default_factory=dict)
+    objectives: dict[int, dict[str, Any]] = field(default_factory=dict)
+    # Recommendations waiting on a person: open, accepted, or approved and under way.
+    recommendations: dict[int, dict[str, Any]] = field(default_factory=dict)
+    # Actions of approved plans that have not finished.
+    actions: list[dict[str, Any]] = field(default_factory=list)
+
+    @property
+    def actions_mode(self) -> str:
+        return (self.health.get("actions") or {}).get("mode", "off")
+
+    @property
+    def actions_halted(self) -> bool:
+        return bool((self.health.get("actions") or {}).get("halted"))
+
+
+IMPORTANCE = {"urgent": 1, "relevant": 2, "informational": 3}
+
+
+async def _optional(request: Awaitable[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """A list from an endpoint that an older Horae may not have."""
+    try:
+        return await request
+    except HoraeRequestError as exc:
+        if exc.status in (404, 405):
+            return []
+        raise
 
 
 class HoraeCoordinator(DataUpdateCoordinator[HoraeData]):
     config_entry: ConfigEntry
 
-    def __init__(self, hass: HomeAssistant, entry: ConfigEntry, client: HoraeClient) -> None:
+    def __init__(
+        self, hass: HomeAssistant, entry: ConfigEntry, client: HoraeClient, notify: str = DEFAULT_NOTIFY
+    ) -> None:
         super().__init__(
             hass,
             _LOGGER,
             config_entry=entry,
             name=DOMAIN,
             update_interval=timedelta(seconds=POLL_INTERVAL),
+            # A stream event should show within about a second; a burst of
+            # them still costs only one fetch.
+            request_refresh_debouncer=Debouncer(hass, _LOGGER, cooldown=1.0, immediate=True),
         )
         self.client = client
         self.stream_connected = False
-        # Open anomalies already announced. None until the first look, so the
-        # ones open at startup are not announced as new.
+        # Called when the stream says an action has fallen due.
+        self.on_action_due: Callable[[], None] | None = None
+        self._notify_level = NOTIFY_LEVELS.index(notify)
+        self._notified: set[int] = set()
+        # What has already been announced. None until the first look, so that
+        # whatever is open at startup is not announced as new.
         self._known: dict[int, dict[str, Any]] | None = None
+        self._known_recommendations: dict[int, dict[str, Any]] | None = None
 
     async def _async_update_data(self) -> HoraeData:
         # Being unreachable is a state to show, not a failure of the update:
         # the reachability sensor must stay available to report it.
+        client = self.client
         try:
-            health, anomalies, rival_sets = await asyncio.gather(
-                self.client.health(),
-                self.client.open_anomalies(),
-                self.client.open_rival_sets(),
+            (
+                health,
+                anomalies,
+                rival_sets,
+                objectives,
+                opened,
+                accepted,
+                approved,
+                dispatched,
+            ) = await asyncio.gather(
+                client.health(),
+                client.open_anomalies(),
+                client.open_rival_sets(),
+                _optional(client.objectives()),
+                _optional(client.recommendations("open")),
+                _optional(client.recommendations("accepted")),
+                _optional(client.actions(status="approved")),
+                _optional(client.actions(status="dispatched")),
             )
+            recommendations = {r["id"]: r for r in opened + accepted}
+            actions = approved + dispatched
+            # Horae does not list approved recommendations, so find them
+            # through the actions of their plans.
+            for rec_id in {a["recommendation_id"] for a in actions} - set(recommendations):
+                recommendations[rec_id] = await client.recommendation(rec_id)
         except HoraeAuthError as exc:
             raise ConfigEntryAuthFailed(str(exc)) from exc
         except HoraeError as exc:
             previous = self.data or HoraeData()
-            return HoraeData(
-                reachable=False,
-                error=str(exc),
-                health=previous.health,
-                anomalies=previous.anomalies,
-                rival_sets=previous.rival_sets,
-            )
+            return replace(previous, reachable=False, error=str(exc))
         self._announce(anomalies)
+        self._announce_recommendations(recommendations)
+        self._notify(anomalies)
         return HoraeData(
             reachable=True,
             health=health,
             anomalies=anomalies,
             rival_sets={rs["id"]: rs for rs in rival_sets},
+            objectives={o["id"]: o for o in objectives},
+            recommendations=recommendations,
+            actions=actions,
         )
 
     def _announce(self, anomalies: list[dict[str, Any]]) -> None:
@@ -95,22 +158,65 @@ class HoraeCoordinator(DataUpdateCoordinator[HoraeData]):
                     )
         self._known = current
 
+    def _announce_recommendations(self, current: dict[int, dict[str, Any]]) -> None:
+        """Fire horae_recommendation when one is made, changes status or goes."""
+        known = self._known_recommendations
+        if known is not None:
+            for rec_id, rec in current.items():
+                if rec_id not in known:
+                    self.hass.bus.async_fire(EVENT_RECOMMENDATION, {"action": "opened", **rec})
+                elif known[rec_id]["status"] != rec["status"]:
+                    self.hass.bus.async_fire(EVENT_RECOMMENDATION, {"action": rec["status"], **rec})
+            for rec_id, rec in known.items():
+                if rec_id not in current:
+                    self.hass.bus.async_fire(EVENT_RECOMMENDATION, {"action": "closed", **rec})
+        self._known_recommendations = current
+
+    def _notify(self, anomalies: list[dict[str, Any]]) -> None:
+        """Keep a notification up for each open anomaly important enough to
+        deserve one. Importance can rise after an anomaly opens, so every open
+        anomaly is looked at each time."""
+        wanted: dict[int, dict[str, Any]] = {}
+        for anomaly in anomalies:
+            level = IMPORTANCE.get(anomaly.get("importance", "informational"), 3)
+            if level <= self._notify_level:
+                wanted[anomaly["id"]] = anomaly
+        for anomaly_id in self._notified - set(wanted):
+            persistent_notification.async_dismiss(self.hass, self._notification_id(anomaly_id))
+        for anomaly_id, anomaly in wanted.items():
+            if anomaly_id not in self._notified:
+                persistent_notification.async_create(
+                    self.hass,
+                    describe_anomaly(anomaly),
+                    title=f"Horae: {anomaly.get('importance', 'informational')} anomaly",
+                    notification_id=self._notification_id(anomaly_id),
+                )
+        self._notified = set(wanted)
+
+    def _notification_id(self, anomaly_id: int) -> str:
+        return f"horae_{self.config_entry.entry_id}_anomaly_{anomaly_id}"
+
     def start_stream(self) -> None:
         self.config_entry.async_create_background_task(self.hass, self._listen(), "horae stream")
 
     async def _listen(self) -> None:
-        """Refresh as soon as Horae says something happened. Polling carries
+        """Refresh as soon as Horae says something changed. Polling carries
         on underneath, so nothing depends on the stream staying up."""
         delay = STREAM_RETRY_MIN
         while True:
             wait = delay
             try:
-                async for _event in self.client.stream():
+                # Every event is a notice that something changed, and the first
+                # (hello) means events may have been missed while away: either
+                # way, fetch again. Unknown event names are treated the same.
+                async for event in self.client.stream():
                     self.stream_connected = True
                     delay = wait = STREAM_RETRY_MIN
+                    if event.get("event") == "action.due" and self.on_action_due:
+                        self.on_action_due()
                     await self.async_request_refresh()
             except HoraeRequestError:
-                wait = STREAM_RETRY_ABSENT  # this server has no stream yet
+                wait = STREAM_RETRY_ABSENT  # this server has no stream
             except (HoraeAuthError, HoraeConnectionError):
                 delay = min(delay * 2, STREAM_RETRY_MAX)
             self.stream_connected = False

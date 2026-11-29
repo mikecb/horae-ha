@@ -29,7 +29,7 @@ Needs Home Assistant 2026.2 or later. CI tests against 2026.2 and the current re
 
 ## What is sent
 
-Choose what to forward under **Configure**. An entity is forwarded if it matches
+Choose what to forward under **Configure → What to send to Horae**. An entity is forwarded if it matches
 any of the chosen domains, areas, labels or entities, unless it is excluded. Until
 you choose, the `climate`, `sensor` and `binary_sensor` domains are forwarded.
 Horae's own entities are never sent back to it.
@@ -77,26 +77,72 @@ after a restart, and waits out a Horae outage. **Back-fill progress** shows how 
 it has got. Setting *History to back-fill* in the options runs one automatically,
 once, after setup.
 
-## What is shown
+## Using it in Home Assistant
+
+Horae's conclusions turn up in four places, each chosen for what you do there.
+
+| Where | What | What you do there |
+|---|---|---|
+| **Settings → Repairs** | Each recommendation Horae makes. | Decide: accept, reject, approve, report, mark done. |
+| **Notifications** | Anomalies that matter. | Notice. |
+| **The Horae device** | Sensors for objectives, anomalies and explanations; the stop switch. | Watch, and put on dashboards. |
+| **Events and actions** | `horae_anomaly`, `horae_recommendation`, `horae_action`. | Automate. |
+
+Horae is polled once a minute, and the integration also listens to Horae's event
+stream (`GET /v1/stream`), so a change normally shows within a second or two.
+
+### Recommendations (Repairs)
+
+A recommendation is Horae suggesting that a person do something: run a test, apply
+a remedy, or look for more candidate causes. Each one appears as a repair. Opening
+it shows the reason, what to do, the effort and risk, and what it is expected to do
+to each objective, in that objective's own units. Those effects are listed, never
+added together: seconds outside a comfort band and kilowatt-hours are not the same
+thing.
+
+From there you can:
+
+- **Accept**: you will do it yourself. The repair stays open as "Accepted, to be
+  done". For a test, open it again to **report each stretch** in which you held the
+  condition on or off; when you have finished, **mark it as done**.
+- **Reject**: Horae will not suggest it again for that hypothesis.
+- **Approve**: let Home Assistant carry it out (see [Actions](#actions-optional)).
+  Offered only when that is turned on and the entity is on your list.
+- **Decide later**: closes the dialog and changes nothing.
+
+Deliberate tests are how Horae gets from "associated with" to "causes", so report
+only stretches you chose to run as a test, at times picked without regard to the
+effect. The integration never reports ordinary state changes as tests.
+
+### Notifications
+
+Horae rates every anomaly by the objectives it touches: `urgent` if one of them is
+at risk or breached, `relevant` if they are fine, `informational` if it touches
+none. By default only urgent anomalies raise a notification, which is dismissed
+when the anomaly closes. Under **Configure → Notifications** you can widen that to
+relevant or all anomalies, or turn it off. With no objectives declared in Horae,
+every anomaly is informational and nothing notifies by default.
+
+### The Horae device
 
 | Entity | Shows |
 |---|---|
-| `binary_sensor.…_reachable` | Whether Horae answers. Attributes: version, LLM backend status, forecast server status, detection status. |
-| `sensor.…_open_anomalies` | The number of open anomalies, with the anomalies as an attribute. |
-| One sensor per open rival set | The leading hypothesis. Attributes: `probability`, `status`, `established`, `relationship`, `summary`, `rivals`, `latest_evidence` and `notes`. Removed when the set closes. |
-| `sensor.…_dropped_events`, `…_buffered_events`, `…_back_fill_progress` | Diagnostics. |
+| **Objective: _name_**, one per objective | `ok`, `at_risk`, `breached` or `unknown`, with Horae's figures as attributes: for a service-level objective `error_budget_left`, for a budget `spent_of_cap` and `projected`. |
+| **Open anomalies** | How many, with counts by importance and the anomalies themselves as attributes. |
+| **Open recommendations** | How many await a decision. |
+| One sensor per open rival set | The leading hypothesis, with `probability`, `status`, `established`, `relationship`, `summary`, `rivals`, `latest_evidence` and `notes`. Removed when the set closes. |
+| **Allow actions** (switch) | The stop control; only present when actions are turned on. |
+| **Reachable**, **Buffered events**, **Dropped events**, **Back-fill progress** | Diagnostics. Reachable carries the server's version and the status of its LLM, forecast server and actions. |
 
-Horae is polled once a minute. If the server offers `GET /v1/stream`, the
-integration listens to it and refreshes at once when something happens; polling
-continues underneath either way.
+Objectives are declared through Horae's API; the integration only shows them.
 
-### Reading a hypothesis
+#### Reading a hypothesis
 
 The integration keeps Horae's distinction between *associated with* and *causes*:
 
 - `relationship` is `associated with` when the hypothesis has only been tested
   against history (`basis: observational`), and `causes` only when Horae has shown
-  it by intervention.
+  it by a deliberate test.
 - `established` is true only when the hypothesis's `status` is `supported`.
 - `summary` puts both into one sentence, for example
   *Not established: "Patio door open" may be associated with "Living room colder
@@ -108,10 +154,44 @@ those are real rivals in every set and are shown as such.
 `notes` holds remarks from the proposer that could not be made into a testable
 hypothesis. Nothing in it has been tested.
 
-### Events and actions
+### Actions (optional)
 
-`horae_anomaly` fires when an anomaly opens and when it closes, with `action`
-(`opened` or `closed`) and the anomaly's fields:
+Off unless you turn it on. Horae never calls Home Assistant: it publishes requests,
+and the integration decides whether to carry each one out. Three things must all
+be true before anything is switched:
+
+1. The Horae server runs with `HORAE_ACTIONS=approve`.
+2. **Configure → Carrying out actions** is on, and the entity is on the list of
+   entities Horae may set. Nothing is on that list by default.
+3. You approved that plan in its repair. The dialog shows the whole plan first and
+   sends nothing to Horae until you confirm; it then lists every action with its
+   time. There is deliberately no action that approves a plan, so an automation
+   cannot do it for you.
+
+The integration then checks Horae every 30 seconds, and at once when the stream
+says an action is due. The only thing it will do is turn a `switch`, `fan`, `light`
+or `input_boolean` on or off. Any other request, or one for an entity not on your
+list, is refused and reported to Horae, which ends the plan and puts back anything
+it had changed. Each action carried out, refused or failed fires `horae_action`.
+
+To stop:
+
+- **One plan**: open its repair ("Home Assistant is carrying out…") and choose
+  *Stop this plan*.
+- **Everything**: turn off **Allow actions**. Horae abandons every plan, asks for
+  changed devices to be put back, and accepts no new approvals until you turn it
+  on again.
+
+Give the integration its own token, written `ha:<token>` in `HORAE_TOKENS`, so
+Horae's audit log shows which actions it took.
+
+### Events and actions for automations
+
+| Event | Fires when | `action` |
+|---|---|---|
+| `horae_anomaly` | An anomaly opens or closes. Carries its fields, including `importance`. | `opened`, `closed` |
+| `horae_recommendation` | A recommendation is made, changes status, or goes. | `opened`, a status such as `accepted`, or `closed` |
+| `horae_action` | The integration carried out, refused or failed an action. | (see `outcome`) |
 
 ```yaml
 triggers:
@@ -119,29 +199,19 @@ triggers:
     event_type: horae_anomaly
     event_data:
       action: opened
+      importance: urgent
 actions:
   - action: notify.mobile_app_phone
     data:
       message: "Horae: {{ trigger.event.data.series }} is {{ trigger.event.data.direction }}"
 ```
 
-`horae.investigate` asks Horae to propose and test hypotheses for an anomaly
-again. Horae already does this by itself when a live anomaly opens.
-
-```yaml
-action: horae.investigate
-data:
-  anomaly_id: 12
-```
-
-## Not built yet
-
-These wait on Horae endpoints that do not exist yet:
-
-- **Recommendations** (`/v1/recommendations`): repair issues with accept and
-  reject, and the `horae_recommendation` event.
-- **Carrying out actions** (`/v1/actions`): mapping Horae's action requests to an
-  allow-list of Home Assistant actions, with approval.
+| Action | Does |
+|---|---|
+| `horae.investigate` | Asks Horae to propose and test hypotheses for an anomaly again. |
+| `horae.decide_recommendation` | Accepts or rejects a recommendation, or marks it done. |
+| `horae.report_intervention` | Reports a stretch of a deliberate test. |
+| `horae.backfill` | Sends recorder history (see above). |
 
 ## Development
 
@@ -177,7 +247,9 @@ a tag that does not match. HACS offers users the latest release.
 | `topology.py` | Entities and relations. |
 | `system_events.py` | Home Assistant's own health. |
 | `backfill.py` | Resumable history back-fill. |
-| `coordinator.py` | Polling, the stream, and `horae_anomaly`. |
+| `coordinator.py` | Polling, the stream, events and notifications. |
+| `repairs.py` | Recommendations as repairs, and their dialog. |
+| `actions.py` | Carrying out approved actions against the allow-list. |
 | `wording.py` | How a hypothesis is put into words. |
 
 ## Licence

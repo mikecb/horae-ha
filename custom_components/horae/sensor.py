@@ -3,9 +3,10 @@ and diagnostics for forwarding and back-fill."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant, callback
@@ -15,7 +16,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import HoraeCoordinator
 from .entity import device_info
-from .wording import established, relationship, summarize
+from .wording import describe_effects, established, relationship, summarize
 
 MAX_LISTED = 20
 
@@ -28,6 +29,7 @@ async def async_setup_entry(
     async_add_entities(
         [
             OpenAnomaliesSensor(coordinator, entry),
+            OpenRecommendationsSensor(coordinator, entry),
             ForwarderSensor(
                 entry,
                 runtime.forwarder,
@@ -46,32 +48,42 @@ async def async_setup_entry(
         ]
     )
 
-    prefix = f"{entry.entry_id}_rival_set_"
     registry = er.async_get(hass)
-    tracked: dict[int, RivalSetSensor] = {}
 
-    @callback
-    def sync_rival_sets() -> None:
-        """One sensor per open rival set; gone when the set closes."""
-        data = coordinator.data
-        if not data.reachable:
-            return
-        new = [
-            RivalSetSensor(coordinator, entry, set_id) for set_id in data.rival_sets if set_id not in tracked
-        ]
-        for sensor in new:
-            tracked[sensor.set_id] = sensor
-        if new:
-            async_add_entities(new)
-        open_ids = {f"{prefix}{set_id}" for set_id in data.rival_sets}
-        for set_id in [i for i in tracked if i not in data.rival_sets]:
-            del tracked[set_id]
-        for reg_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
-            if reg_entry.unique_id.startswith(prefix) and reg_entry.unique_id not in open_ids:
-                registry.async_remove(reg_entry.entity_id)
+    def follow(kind: str, current: Callable[[], dict[int, Any]], make: Callable[[int], SensorEntity]) -> None:
+        """Keep one sensor per record Horae currently has of a kind, and remove
+        a sensor when its record goes."""
+        prefix = f"{entry.entry_id}_{kind}_"
+        tracked: set[int] = set()
 
-    entry.async_on_unload(coordinator.async_add_listener(sync_rival_sets))
-    sync_rival_sets()
+        @callback
+        def sync() -> None:
+            if not coordinator.data.reachable:
+                return
+            records = current()
+            new = [make(record_id) for record_id in records if record_id not in tracked]
+            tracked.update(records)
+            tracked.intersection_update(records)
+            if new:
+                async_add_entities(new)
+            wanted = {f"{prefix}{record_id}" for record_id in records}
+            for reg_entry in er.async_entries_for_config_entry(registry, entry.entry_id):
+                if reg_entry.unique_id.startswith(prefix) and reg_entry.unique_id not in wanted:
+                    registry.async_remove(reg_entry.entity_id)
+
+        entry.async_on_unload(coordinator.async_add_listener(sync))
+        sync()
+
+    follow(
+        "rival_set",
+        lambda: coordinator.data.rival_sets,
+        lambda set_id: RivalSetSensor(coordinator, entry, set_id),
+    )
+    follow(
+        "objective",
+        lambda: coordinator.data.objectives,
+        lambda objective_id: ObjectiveSensor(coordinator, entry, objective_id),
+    )
 
 
 class OpenAnomaliesSensor(CoordinatorEntity[HoraeCoordinator], SensorEntity):
@@ -97,6 +109,7 @@ class OpenAnomaliesSensor(CoordinatorEntity[HoraeCoordinator], SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         keys = (
             "id",
+            "importance",
             "series",
             "entity",
             "direction",
@@ -106,9 +119,123 @@ class OpenAnomaliesSensor(CoordinatorEntity[HoraeCoordinator], SensorEntity):
             "peak_observed",
             "peak_expected",
         )
+        anomalies = self.coordinator.data.anomalies
         return {
-            "anomalies": [{k: a.get(k) for k in keys} for a in self.coordinator.data.anomalies[:MAX_LISTED]]
+            # Horae's triage: urgent touches an objective in trouble, relevant
+            # one that is fine, informational none.
+            **{
+                level: sum(1 for a in anomalies if a.get("importance", "informational") == level)
+                for level in ("urgent", "relevant", "informational")
+            },
+            "anomalies": [
+                {k: a.get(k, "informational" if k == "importance" else None) for k in keys}
+                for a in anomalies[:MAX_LISTED]
+            ],
         }
+
+
+class OpenRecommendationsSensor(CoordinatorEntity[HoraeCoordinator], SensorEntity):
+    """How many recommendations are waiting for a decision. The decisions
+    themselves are made under Settings, Repairs."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "open_recommendations"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _unrecorded_attributes = frozenset({"recommendations"})
+
+    def __init__(self, coordinator: HoraeCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{entry.entry_id}_open_recommendations"
+        self._attr_device_info = device_info(entry)
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.data.reachable
+
+    @property
+    def _open(self) -> list[dict[str, Any]]:
+        return [r for r in self.coordinator.data.recommendations.values() if r["status"] == "open"]
+
+    @property
+    def native_value(self) -> int:
+        return len(self._open)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        recommendations = self.coordinator.data.recommendations.values()
+        return {
+            "recommendations": [
+                {
+                    "id": r["id"],
+                    "kind": r.get("kind"),
+                    "status": r["status"],
+                    "title": r.get("title"),
+                    "executable": r.get("executable", False),
+                    "effects": describe_effects(r.get("effects")),
+                }
+                for r in list(recommendations)[:MAX_LISTED]
+            ]
+        }
+
+
+class ObjectiveSensor(CoordinatorEntity[HoraeCoordinator], SensorEntity):
+    """How one objective stands: ok, at_risk, breached or unknown."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["ok", "at_risk", "breached", "unknown"]
+    _attr_translation_key = "objective"
+
+    def __init__(self, coordinator: HoraeCoordinator, entry: ConfigEntry, objective_id: int) -> None:
+        super().__init__(coordinator)
+        self.objective_id = objective_id
+        self._attr_unique_id = f"{entry.entry_id}_objective_{objective_id}"
+        self._attr_device_info = device_info(entry)
+        name = (self._objective or {}).get("name") or str(objective_id)
+        self._attr_translation_placeholders = {"name": name}
+
+    @property
+    def _objective(self) -> dict[str, Any] | None:
+        return self.coordinator.data.objectives.get(self.objective_id)
+
+    @property
+    def available(self) -> bool:
+        return self.coordinator.data.reachable and self._objective is not None
+
+    @property
+    def native_value(self) -> str | None:
+        status = ((self._objective or {}).get("status") or {}).get("status", "unknown")
+        return status if status in self._attr_options else "unknown"
+
+    @property
+    def icon(self) -> str:
+        return {
+            "ok": "mdi:check-circle-outline",
+            "at_risk": "mdi:alert-outline",
+            "breached": "mdi:alert-octagon",
+        }.get(self.native_value or "", "mdi:help-circle-outline")
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        objective = self._objective
+        if objective is None:
+            return {}
+        status = {k: v for k, v in (objective.get("status") or {}).items() if k != "status"}
+        attributes: dict[str, Any] = {
+            "objective_id": self.objective_id,
+            "kind": objective.get("kind"),
+            "importance": objective.get("importance"),
+            "series": objective.get("series"),
+            "unit": objective.get("unit"),
+            **status,
+        }
+        # The headline number for each kind, in the objective's own units.
+        if objective.get("kind") == "slo" and (share := status.get("remaining_share")) is not None:
+            attributes["error_budget_left"] = f"{max(share, 0):.0%}"
+        if objective.get("kind") == "budget" and "spent" in status:
+            unit = f" {objective['unit']}" if objective.get("unit") else ""
+            attributes["spent_of_cap"] = f"{status['spent']:.4g} of {status.get('cap'):.4g}{unit}"
+        return attributes
 
 
 class RivalSetSensor(CoordinatorEntity[HoraeCoordinator], SensorEntity):

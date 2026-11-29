@@ -51,6 +51,8 @@ class ReachableSensor(CoordinatorEntity[HoraeCoordinator], BinarySensorEntity):
             "forecast_server": detection.get("forecast_server"),
             "detection": {k: v for k, v in detection.items() if k != "forecast_server"},
             "seconds_since_last_event": (health.get("events") or {}).get("seconds_since_last"),
+            "objectives": health.get("objectives"),
+            "actions": health.get("actions"),
             "stream_connected": self.coordinator.stream_connected,
         }
         if data.error:
