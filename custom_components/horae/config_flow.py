@@ -13,6 +13,9 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import HoraeAuthError, HoraeClient, HoraeError, normalize_url
 from .const import (
+    ACTION_DOMAINS,
+    CONF_ACTION_ENTITIES,
+    CONF_ACTIONS_ENABLED,
     CONF_AREAS,
     CONF_BACKFILL_DAYS,
     CONF_BUFFER_SIZE,
@@ -20,14 +23,17 @@ from .const import (
     CONF_ENTITIES,
     CONF_EXCLUDE_ENTITIES,
     CONF_LABELS,
+    CONF_NOTIFY,
     CONF_SYSTEM_EVENTS,
     CONF_TOKEN,
     CONF_URL,
     DEFAULT_BACKFILL_DAYS,
     DEFAULT_BUFFER_SIZE,
     DEFAULT_DOMAINS,
+    DEFAULT_NOTIFY,
     DEFAULT_SYSTEM_EVENTS,
     DOMAIN,
+    NOTIFY_LEVELS,
 )
 
 _TOKEN = selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD))
@@ -123,11 +129,23 @@ class HoraeConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class HoraeOptionsFlow(OptionsFlow):
+    """Three short pages instead of one long one: what to send, when to
+    notify, and what Horae may be allowed to do."""
+
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="init", menu_options=["forwarding", "notifications", "actions"])
+
+    def _save(self, cleared: dict[str, Any], user_input: dict[str, Any]) -> ConfigFlowResult:
+        # A list the user emptied is left out of user_input, so start from
+        # empty values for this page or the old ones would come back.
+        return self.async_create_entry(data={**self.config_entry.options, **cleared, **user_input})
+
+    async def async_step_forwarding(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        lists = (CONF_DOMAINS, CONF_AREAS, CONF_LABELS, CONF_ENTITIES, CONF_EXCLUDE_ENTITIES)
         if user_input is not None:
             user_input[CONF_BACKFILL_DAYS] = int(user_input[CONF_BACKFILL_DAYS])
             user_input[CONF_BUFFER_SIZE] = int(user_input[CONF_BUFFER_SIZE])
-            return self.async_create_entry(data=user_input)
+            return self._save(dict.fromkeys(lists, []), user_input)
 
         options = self.config_entry.options
         domains = sorted(
@@ -177,5 +195,41 @@ class HoraeOptionsFlow(OptionsFlow):
         )
         current = {CONF_DOMAINS: DEFAULT_DOMAINS, **options}
         return self.async_show_form(
-            step_id="init", data_schema=self.add_suggested_values_to_schema(schema, current)
+            step_id="forwarding", data_schema=self.add_suggested_values_to_schema(schema, current)
+        )
+
+    async def async_step_notifications(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self._save({}, user_input)
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_NOTIFY, default=DEFAULT_NOTIFY): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=NOTIFY_LEVELS,
+                        translation_key="notify",
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                )
+            }
+        )
+        return self.async_show_form(
+            step_id="notifications",
+            data_schema=self.add_suggested_values_to_schema(schema, self.config_entry.options),
+        )
+
+    async def async_step_actions(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self._save({CONF_ACTION_ENTITIES: []}, user_input)
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_ACTIONS_ENABLED, default=False): bool,
+                # Nothing is allowed until it is listed here.
+                vol.Optional(CONF_ACTION_ENTITIES, default=[]): selector.EntitySelector(
+                    selector.EntitySelectorConfig(multiple=True, domain=list(ACTION_DOMAINS))
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="actions",
+            data_schema=self.add_suggested_values_to_schema(schema, self.config_entry.options),
         )

@@ -25,3 +25,58 @@ investigate:
       selector:
         config_entry:
           integration: horae
+report_intervention:
+  fields:
+    hypothesis_id:
+      required: true
+      selector:
+        number:
+          min: 1
+          mode: box
+    held:
+      required: true
+      selector:
+        boolean:
+    since:
+      required: true
+      selector:
+        datetime:
+    until:
+      required: true
+      selector:
+        datetime:
+    recommendation_id:
+      selector:
+        number:
+          min: 1
+          mode: box
+    note:
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: horae
+decide_recommendation:
+  fields:
+    recommendation_id:
+      required: true
+      selector:
+        number:
+          min: 1
+          mode: box
+    decision:
+      required: true
+      selector:
+        select:
+          options:
+            - accept
+            - reject
+            - done
+    note:
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: horae

@@ -87,6 +87,10 @@ async def test_reconfigure_keeps_token_when_left_empty(hass, horae, entry):
 async def test_options_flow(hass, horae, entry):
     await setup(hass, entry)
     result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "forwarding"}
+    )
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],

@@ -6,7 +6,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "horae"
 SOURCE = "home_assistant"
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH]
 
 CONF_URL = "url"
 CONF_TOKEN = "token"
@@ -20,6 +20,15 @@ CONF_EXCLUDE_ENTITIES = "exclude_entities"
 CONF_SYSTEM_EVENTS = "system_events"
 CONF_BACKFILL_DAYS = "backfill_days"
 CONF_BUFFER_SIZE = "buffer_size"
+
+CONF_NOTIFY = "notify"
+CONF_ACTIONS_ENABLED = "actions_enabled"
+CONF_ACTION_ENTITIES = "action_entities"
+
+# Which anomalies raise a notification, by Horae's importance. Each level
+# includes those before it.
+NOTIFY_LEVELS = ["none", "urgent", "relevant", "informational"]
+DEFAULT_NOTIFY = "urgent"
 
 DEFAULT_DOMAINS = ["climate", "sensor", "binary_sensor"]
 DEFAULT_SYSTEM_EVENTS = True
@@ -49,10 +58,26 @@ BACKFILL_WINDOW_HOURS = 3
 BACKFILL_STATISTICS_WINDOW_DAYS = 7
 BACKFILL_CHUNK = 5000
 
+# Carrying out actions
+ACTION_POLL_INTERVAL = 30.0
+# The only operation Horae asks for today, and the only domains it is mapped to.
+ACTION_DOMAINS = ("switch", "fan", "light", "input_boolean")
+
 EVENT_ANOMALY = "horae_anomaly"
+EVENT_RECOMMENDATION = "horae_recommendation"
+EVENT_ACTION = "horae_action"
 
 SERVICE_BACKFILL = "backfill"
 SERVICE_INVESTIGATE = "investigate"
+SERVICE_REPORT_INTERVENTION = "report_intervention"
+SERVICE_DECIDE = "decide_recommendation"
 ATTR_ENTRY_ID = "config_entry_id"
 ATTR_DAYS = "days"
 ATTR_ANOMALY_ID = "anomaly_id"
+ATTR_RECOMMENDATION_ID = "recommendation_id"
+ATTR_HYPOTHESIS_ID = "hypothesis_id"
+ATTR_DECISION = "decision"
+ATTR_HELD = "held"
+ATTR_SINCE = "since"
+ATTR_UNTIL = "until"
+ATTR_NOTE = "note"

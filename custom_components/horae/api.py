@@ -118,11 +118,66 @@ class HoraeClient:
     async def investigate(self, anomaly_id: int) -> dict[str, Any]:
         return await self._request("POST", f"/anomalies/{anomaly_id}/investigate")
 
+    # Objectives and recommendations
+
+    async def objectives(self) -> list[dict[str, Any]]:
+        return await self._request("GET", "/objectives")
+
+    async def recommendations(self, status: str) -> list[dict[str, Any]]:
+        return await self._request("GET", "/recommendations", params={"status": status})
+
+    async def recommendation(self, rec_id: int) -> dict[str, Any]:
+        return await self._request("GET", f"/recommendations/{rec_id}")
+
+    async def decide(self, rec_id: int, verb: str, note: str | None = None) -> dict[str, Any]:
+        """Record a decision: accept, reject or done."""
+        return await self._request(
+            "POST", f"/recommendations/{rec_id}/{verb}", body={"note": note} if note else None
+        )
+
+    async def report_intervention(self, body: dict[str, Any]) -> dict[str, Any]:
+        return await self._request("POST", "/interventions", body=body)
+
+    # Actions
+
+    async def approve(self, rec_id: int) -> dict[str, Any]:
+        """Approve a plan. Returns the recommendation and every action it will ask for."""
+        return await self._request("POST", f"/recommendations/{rec_id}/approve")
+
+    async def cancel(self, rec_id: int) -> dict[str, Any]:
+        return await self._request("POST", f"/recommendations/{rec_id}/cancel")
+
+    async def actions(self, *, status: str | None = None, due: bool = False) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"due": "true"} if due else {}
+        if status:
+            params["status"] = status
+        return await self._request("GET", "/actions", params=params)
+
+    async def claim(self, action_id: int) -> dict[str, Any]:
+        return await self._request("POST", f"/actions/{action_id}/claim")
+
+    async def report_result(
+        self, action_id: int, outcome: str, previous_state: str | None, note: str | None
+    ) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            f"/actions/{action_id}/result",
+            body={"outcome": outcome, "previous_state": previous_state, "note": note},
+        )
+
+    async def halt(self) -> dict[str, Any]:
+        return await self._request("POST", "/actions/halt")
+
+    async def resume(self) -> dict[str, Any]:
+        return await self._request("POST", "/actions/resume")
+
     async def stream(self) -> AsyncIterator[dict[str, str]]:
         """Yield server-sent events from /v1/stream as {"event": ..., "data": ...}.
 
-        Raises HoraeRequestError(404) while the server has no stream."""
-        timeout = aiohttp.ClientTimeout(total=None, sock_connect=30)
+        Raises HoraeRequestError(404) if the server is too old to have a stream."""
+        # Horae sends a keep-alive every 15 seconds, so a minute of silence
+        # means the connection is dead.
+        timeout = aiohttp.ClientTimeout(total=None, sock_connect=30, sock_read=60)
         try:
             async with self._session.get(
                 f"{self.url}/v1/stream",

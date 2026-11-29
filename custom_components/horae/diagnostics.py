@@ -45,4 +45,16 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             "logs_suppressed": runtime.system_events.logs_suppressed if runtime.system_events else 0,
         },
         "backfill": runtime.backfill.job,
+        "objectives": len(data.objectives),
+        "recommendations": {rec_id: rec["status"] for rec_id, rec in data.recommendations.items()},
+        "actions": {
+            "enabled": runtime.actions is not None,
+            "server_mode": data.actions_mode,
+            "halted": data.actions_halted,
+            "in_progress": len(data.actions),
+            "carried_out": runtime.actions.carried_out if runtime.actions else 0,
+            "refused": runtime.actions.refused if runtime.actions else 0,
+            "failed": runtime.actions.failed if runtime.actions else 0,
+            "last_error": runtime.actions.last_error if runtime.actions else None,
+        },
     }

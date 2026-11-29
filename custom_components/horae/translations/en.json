@@ -3,7 +3,10 @@
     "step": {
       "user": {
         "title": "Connect to Horae",
-        "data": {"url": "Base URL", "token": "Bearer token"},
+        "data": {
+          "url": "Base URL",
+          "token": "Bearer token"
+        },
         "data_description": {
           "url": "The address and port of the Horae server. The port is 8750 unless you changed it.",
           "token": "One of the tokens in HORAE_TOKENS on the server. Leave empty only if the server has authentication disabled."
@@ -12,12 +15,19 @@
       "reauth_confirm": {
         "title": "Re-enter the Horae token",
         "description": "Horae at {url} refused the stored token.",
-        "data": {"token": "Bearer token"}
+        "data": {
+          "token": "Bearer token"
+        }
       },
       "reconfigure": {
         "title": "Change the Horae server",
-        "data": {"url": "Base URL", "token": "Bearer token"},
-        "data_description": {"token": "Leave empty to keep the stored token."}
+        "data": {
+          "url": "Base URL",
+          "token": "Bearer token"
+        },
+        "data_description": {
+          "token": "Leave empty to keep the stored token."
+        }
       }
     },
     "error": {
@@ -34,6 +44,14 @@
   "options": {
     "step": {
       "init": {
+        "title": "Horae options",
+        "menu_options": {
+          "forwarding": "What to send to Horae",
+          "notifications": "Notifications",
+          "actions": "Carrying out actions"
+        }
+      },
+      "forwarding": {
         "title": "What to send to Horae",
         "description": "An entity is forwarded if it matches any of the domains, areas, labels or entities below, unless it is excluded.",
         "data": {
@@ -51,16 +69,67 @@
           "backfill_days": "Days of recorder history sent once after setup. 0 sends none; the horae.backfill action can be run at any time.",
           "buffer_size": "Events held while Horae is unreachable. When full, the oldest are dropped."
         }
+      },
+      "notifications": {
+        "title": "Notifications",
+        "description": "Horae rates each anomaly by the objectives it touches. Recommendations always appear under Settings, Repairs.",
+        "data": {
+          "notify": "Notify me about anomalies that are"
+        }
+      },
+      "actions": {
+        "title": "Carrying out actions",
+        "description": "Horae can ask Home Assistant to switch things on and off, to test whether something is a cause or to remedy it. Nothing happens unless you approve the plan in its repair dialog first, and only for the entities listed here. The Horae server must also be running with actions enabled.",
+        "data": {
+          "actions_enabled": "Let Home Assistant carry out plans I approve",
+          "action_entities": "Entities Horae may set"
+        },
+        "data_description": {
+          "action_entities": "Switches, fans, lights and toggles only. A request for anything else is refused and reported to Horae."
+        }
       }
     }
   },
   "entity": {
-    "binary_sensor": {"reachable": {"name": "Reachable"}},
+    "binary_sensor": {
+      "reachable": {
+        "name": "Reachable"
+      }
+    },
     "sensor": {
-      "open_anomalies": {"name": "Open anomalies", "unit_of_measurement": "anomalies"},
-      "dropped_events": {"name": "Dropped events", "unit_of_measurement": "events"},
-      "buffered_events": {"name": "Buffered events", "unit_of_measurement": "events"},
-      "backfill_progress": {"name": "Back-fill progress"}
+      "open_anomalies": {
+        "name": "Open anomalies",
+        "unit_of_measurement": "anomalies"
+      },
+      "dropped_events": {
+        "name": "Dropped events",
+        "unit_of_measurement": "events"
+      },
+      "buffered_events": {
+        "name": "Buffered events",
+        "unit_of_measurement": "events"
+      },
+      "backfill_progress": {
+        "name": "Back-fill progress"
+      },
+      "open_recommendations": {
+        "name": "Open recommendations",
+        "unit_of_measurement": "recommendations"
+      },
+      "objective": {
+        "name": "Objective: {name}",
+        "state": {
+          "ok": "OK",
+          "at_risk": "At risk",
+          "breached": "Breached",
+          "unknown": "Unknown"
+        }
+      }
+    },
+    "switch": {
+      "allow_actions": {
+        "name": "Allow actions"
+      }
     }
   },
   "services": {
@@ -68,16 +137,148 @@
       "name": "Back-fill history",
       "description": "Sends recorder history for the selected entities to Horae. Resumes by itself after a restart.",
       "fields": {
-        "days": {"name": "Days", "description": "How far back to go. Defaults to the configured number of days, or 90."},
-        "config_entry_id": {"name": "Horae server", "description": "Needed only when several servers are set up."}
+        "days": {
+          "name": "Days",
+          "description": "How far back to go. Defaults to the configured number of days, or 90."
+        },
+        "config_entry_id": {
+          "name": "Horae server",
+          "description": "Needed only when several servers are set up."
+        }
       }
     },
     "investigate": {
       "name": "Investigate anomaly",
       "description": "Asks Horae to propose and test hypotheses for an anomaly again.",
       "fields": {
-        "anomaly_id": {"name": "Anomaly", "description": "The anomaly's id, from the open anomalies sensor or a horae_anomaly event."},
-        "config_entry_id": {"name": "Horae server", "description": "Needed only when several servers are set up."}
+        "anomaly_id": {
+          "name": "Anomaly",
+          "description": "The anomaly's id, from the open anomalies sensor or a horae_anomaly event."
+        },
+        "config_entry_id": {
+          "name": "Horae server",
+          "description": "Needed only when several servers are set up."
+        }
+      }
+    },
+    "report_intervention": {
+      "name": "Report a test stretch",
+      "description": "Tells Horae about a stretch in which you deliberately held a hypothesis's condition on or off. Only for stretches a person chose to run as a test, never for ordinary state changes.",
+      "fields": {
+        "hypothesis_id": {
+          "name": "Hypothesis",
+          "description": "The hypothesis's id, from the recommendation."
+        },
+        "held": {
+          "name": "Held on",
+          "description": "On if the condition was held on, off if it was held off."
+        },
+        "since": {
+          "name": "From",
+          "description": "When the stretch began."
+        },
+        "until": {
+          "name": "Until",
+          "description": "When the stretch ended."
+        },
+        "recommendation_id": {
+          "name": "Recommendation",
+          "description": "The test recommendation this belongs to."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Anything worth recording."
+        },
+        "config_entry_id": {
+          "name": "Horae server",
+          "description": "Needed only when several servers are set up."
+        }
+      }
+    },
+    "decide_recommendation": {
+      "name": "Decide on a recommendation",
+      "description": "Accepts or rejects a recommendation, or marks an accepted one as done. Approving a plan for Home Assistant to carry out is only possible in its repair dialog.",
+      "fields": {
+        "recommendation_id": {
+          "name": "Recommendation",
+          "description": "The recommendation's id."
+        },
+        "decision": {
+          "name": "Decision",
+          "description": "accept, reject or done."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Why, or what happened."
+        },
+        "config_entry_id": {
+          "name": "Horae server",
+          "description": "Needed only when several servers are set up."
+        }
+      }
+    }
+  },
+  "selector": {
+    "notify": {
+      "options": {
+        "none": "Never notify",
+        "urgent": "Urgent: touching an objective that is at risk or breached",
+        "relevant": "Urgent or relevant: touching any objective",
+        "informational": "All anomalies"
+      }
+    }
+  },
+  "issues": {
+    "recommendation": {
+      "title": "{heading}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "{title}",
+            "description": "{details}\n\n{note}",
+            "menu_options": {
+              "approve": "Approve: let Home Assistant carry it out",
+              "accept": "Accept: I will do it myself",
+              "reject": "Reject: do not suggest this again",
+              "report": "Report a stretch of the test",
+              "done": "Mark as done",
+              "cancel": "Stop this plan",
+              "leave": "Decide later"
+            }
+          },
+          "approve": {
+            "title": "Approve this plan?",
+            "description": "{details}\n\n{note}\n\nSubmitting approves the whole plan. Home Assistant will carry out each step at its time and put the device back afterwards. You can stop it at any time from this repair or with the Allow actions switch."
+          },
+          "approved": {
+            "title": "Approved",
+            "description": "Home Assistant will carry out these actions:\n\n{actions}"
+          },
+          "cancel": {
+            "title": "Stop this plan?",
+            "description": "What has not happened yet is dropped, and a device already changed is put back."
+          },
+          "report": {
+            "title": "Report a stretch of the test",
+            "description": "For: {title}. Report only a stretch you chose to run as a test, at a time picked without regard to the effect.",
+            "data": {
+              "held": "The condition was held on (off if unticked)",
+              "since": "From",
+              "until": "Until"
+            }
+          }
+        },
+        "error": {
+          "until_before_since": "The end must be after the start.",
+          "in_future": "The stretch must already be over."
+        },
+        "abort": {
+          "gone": "Horae no longer makes this recommendation.",
+          "failed": "Horae did not accept that: {error}",
+          "left": "Nothing was changed.",
+          "accepted": "Accepted. This repair stays open until you mark it as done.",
+          "approved": "The plan is under way. This repair stays open until it finishes."
+        }
       }
     }
   }

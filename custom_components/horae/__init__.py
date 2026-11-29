@@ -24,29 +24,45 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
+from .actions import ActionRunner
 from .api import HoraeClient, HoraeError
 from .backfill import Backfill
 from .const import (
     ATTR_ANOMALY_ID,
     ATTR_DAYS,
+    ATTR_DECISION,
     ATTR_ENTRY_ID,
+    ATTR_HELD,
+    ATTR_HYPOTHESIS_ID,
+    ATTR_NOTE,
+    ATTR_RECOMMENDATION_ID,
+    ATTR_SINCE,
+    ATTR_UNTIL,
+    CONF_ACTION_ENTITIES,
+    CONF_ACTIONS_ENABLED,
     CONF_BACKFILL_DAYS,
     CONF_BUFFER_SIZE,
+    CONF_NOTIFY,
     CONF_SYSTEM_EVENTS,
     CONF_TOKEN,
     CONF_URL,
     DEFAULT_BACKFILL_DAYS,
     DEFAULT_BUFFER_SIZE,
+    DEFAULT_NOTIFY,
     DEFAULT_SYSTEM_EVENTS,
     DOMAIN,
     PLATFORMS,
     SERVICE_BACKFILL,
     SERVICE_BACKFILL_DEFAULT_DAYS,
+    SERVICE_DECIDE,
     SERVICE_INVESTIGATE,
+    SERVICE_REPORT_INTERVENTION,
 )
 from .coordinator import HoraeCoordinator
 from .forwarder import Forwarder
+from .repairs import remove_issues, sync_issues
 from .selection import Selection
 from .system_events import SystemEvents
 from .topology import TopologySync
@@ -65,6 +81,12 @@ class HoraeRuntime:
     topology: TopologySync
     backfill: Backfill
     system_events: SystemEvents | None
+    actions: ActionRunner | None = None
+
+    def wake_actions(self) -> None:
+        """Look for due actions now, if carrying them out is turned on."""
+        if self.actions:
+            self.actions.async_wake()
 
 
 type HoraeConfigEntry = ConfigEntry[HoraeRuntime]
@@ -103,7 +125,73 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         await entry.runtime_data.coordinator.async_request_refresh()
         return result if call.return_response else None
 
+    async def report_intervention(call: ServiceCall) -> ServiceResponse:
+        """Report a stretch in which a person deliberately held a condition on
+        or off. Never call this for ordinary state changes: only a stretch
+        someone chose to run as a test is evidence of cause."""
+        entry = _entry_for(call)
+        since, until = dt_util.as_utc(call.data[ATTR_SINCE]), dt_util.as_utc(call.data[ATTR_UNTIL])
+        if until <= since:
+            raise ServiceValidationError("until must be after since")
+        body = {
+            "hypothesis_id": call.data[ATTR_HYPOTHESIS_ID],
+            "held": call.data[ATTR_HELD],
+            "since": since.isoformat(),
+            "until": until.isoformat(),
+            **{k: call.data[k] for k in (ATTR_RECOMMENDATION_ID, ATTR_NOTE) if k in call.data},
+        }
+        try:
+            result = await entry.runtime_data.client.report_intervention(body)
+        except HoraeError as exc:
+            raise HomeAssistantError(f"Horae did not accept the report: {exc}") from exc
+        await entry.runtime_data.coordinator.async_request_refresh()
+        return result if call.return_response else None
+
+    async def decide(call: ServiceCall) -> ServiceResponse:
+        """Accept or reject a recommendation, or say it is done. Approving one
+        for Home Assistant to carry out is done only in its repair dialog."""
+        entry = _entry_for(call)
+        try:
+            result = await entry.runtime_data.client.decide(
+                call.data[ATTR_RECOMMENDATION_ID], call.data[ATTR_DECISION], call.data.get(ATTR_NOTE)
+            )
+        except HoraeError as exc:
+            raise HomeAssistantError(f"Horae did not record the decision: {exc}") from exc
+        await entry.runtime_data.coordinator.async_request_refresh()
+        return result if call.return_response else None
+
     target = {vol.Optional(ATTR_ENTRY_ID): cv.string}
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_REPORT_INTERVENTION,
+        report_intervention,
+        vol.Schema(
+            {
+                **target,
+                vol.Required(ATTR_HYPOTHESIS_ID): vol.Coerce(int),
+                vol.Required(ATTR_HELD): cv.boolean,
+                vol.Required(ATTR_SINCE): cv.datetime,
+                vol.Required(ATTR_UNTIL): cv.datetime,
+                vol.Optional(ATTR_RECOMMENDATION_ID): vol.Coerce(int),
+                vol.Optional(ATTR_NOTE): cv.string,
+            }
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DECIDE,
+        decide,
+        vol.Schema(
+            {
+                **target,
+                vol.Required(ATTR_RECOMMENDATION_ID): vol.Coerce(int),
+                vol.Required(ATTR_DECISION): vol.In(["accept", "reject", "done"]),
+                vol.Optional(ATTR_NOTE): cv.string,
+            }
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
     hass.services.async_register(
         DOMAIN,
         SERVICE_BACKFILL,
@@ -124,7 +212,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HoraeConfigEntry) -> boo
     options = entry.options
     client = HoraeClient(async_get_clientsession(hass), entry.data[CONF_URL], entry.data.get(CONF_TOKEN))
     selection = Selection(hass, options)
-    coordinator = HoraeCoordinator(hass, entry, client)
+    coordinator = HoraeCoordinator(hass, entry, client, options.get(CONF_NOTIFY, DEFAULT_NOTIFY))
     forwarder = Forwarder(hass, entry, client, selection, options.get(CONF_BUFFER_SIZE, DEFAULT_BUFFER_SIZE))
     topology = TopologySync(hass, entry, client, selection)
     backfill = Backfill(hass, entry, client, selection)
@@ -140,15 +228,32 @@ async def async_setup_entry(hass: HomeAssistant, entry: HoraeConfigEntry) -> boo
     await coordinator.async_config_entry_first_refresh()
     await backfill.async_load()
 
+    # Carrying out actions is off unless the user turned it on, and then only
+    # for the entities they listed.
+    actions = (
+        ActionRunner(hass, entry, client, set(options.get(CONF_ACTION_ENTITIES, [])))
+        if options.get(CONF_ACTIONS_ENABLED)
+        else None
+    )
     entry.runtime_data = HoraeRuntime(
-        client, selection, coordinator, forwarder, topology, backfill, system_events
+        client, selection, coordinator, forwarder, topology, backfill, system_events, actions
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     forwarder.async_start()
     if system_events:
         await system_events.async_start()
+    if actions:
+        coordinator.on_action_due = actions.async_wake
+        actions.on_handled = coordinator.async_request_refresh
+        actions.async_start()
     coordinator.start_stream()
+
+    def recommendations_changed() -> None:
+        sync_issues(hass, entry, coordinator.data)
+
+    entry.async_on_unload(coordinator.async_add_listener(recommendations_changed))
+    recommendations_changed()
 
     async def started(_hass: HomeAssistant) -> None:
         # Registries and states are complete only once startup has finished.
@@ -179,6 +284,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: HoraeConfigEntry) -> bo
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
     runtime = entry.runtime_data
+    remove_issues(hass, entry)
     if runtime.system_events:
         runtime.system_events.async_stop()
     runtime.topology.async_stop()

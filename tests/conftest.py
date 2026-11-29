@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
+import re
 from collections.abc import Callable
 from typing import Any
 from unittest.mock import patch
@@ -26,6 +28,8 @@ HEALTH = {
     "events": {"count": 10, "last_received": None, "seconds_since_last": 4.2},
     "detection": {"enabled": True, "forecast_server": {"configured": False}},
     "llm": {"backend": "ollama"},
+    "actions": {"mode": "approve", "halted": False, "in_progress": 0},
+    "objectives": {"ok": 1, "at_risk": 1, "breached": 0, "unknown": 0},
     "syslog": {"enabled": True},
 }
 
@@ -88,65 +92,182 @@ RIVAL_SET = {
 }
 
 
+RECOMMENDATION = {
+    "id": 21, "rival_set_id": 3, "hypothesis_id": 11, "kind": "test",
+    "title": "Test whether Attic fan is a cause",
+    "reason": "“Attic fan on” stands at 62% from watching alone.",
+    "plan": {"steps": "Switch it on or off. Hold it on for 3 windows.", "windows_held": 3,
+             "windows_not_held": 3, "window_seconds": 3600},
+    "lever": "hvac/switchable", "effort": 1, "risk": "low", "expected_information_bits": 0.71,
+    "chance_decisive": 0.8, "score": 0.35, "executable": True, "status": "open",
+    "effects": [{"objective_id": 5, "name": "Hall comfort", "kind": "slo", "status": "ok",
+                 "unit": "seconds outside its bounds", "horizon_seconds": 604800, "change": 5400.0,
+                 "normalized": -0.18}],
+    "created": "2026-11-29T10:33:00Z", "updated": "2026-11-29T10:33:00Z",
+}  # fmt: skip
+
+OBJECTIVES = [
+    {"id": 5, "name": "Hall comfort", "kind": "slo", "importance": "comfort",
+     "series": "reading:sensor.hall_temperature", "unit": None, "created": "2026-11-01T00:00:00Z",
+     "status": {"status": "at_risk", "remaining_share": 0.4, "remaining_seconds": 12096,
+                "burn_rate_1h": 3.0, "burn_rate_6h": 2.1}},
+    {"id": 6, "name": "Heating energy", "kind": "budget", "importance": "efficiency",
+     "series": "reading:sensor.hvac_power", "unit": "kWh", "created": "2026-11-01T00:00:00Z",
+     "status": {"status": "ok", "spent": 412.5, "cap": 900, "remaining": 487.5,
+                "remaining_share": 0.54, "projected": 880.0}},
+]  # fmt: skip
+
+
+def action(id_: int, kind: str, state: str, status: str = "approved", entity: str = "fan.attic"):
+    return {
+        "id": id_, "recommendation_id": 21, "rival_set_id": 3, "hypothesis_id": 11,
+        "lever": "hvac/switchable", "kind": kind, "entity": entity,
+        "operation": {"operation": "set_state", "entity": entity, "state": state},
+        "not_before": "2026-11-29T11:00:00+00:00", "status": status, "created": "2026-11-29T10:40:00Z",
+    }  # fmt: skip
+
+
 class FakeHorae:
-    """Stands in for the server. Tests change its attributes to change its answers."""
+    """Stands in for the server, state and all. Tests change its attributes to
+    change its answers, and read them to see what the integration did."""
 
     def __init__(self, mocker: AiohttpClientMocker) -> None:
         self.mocker = mocker
         self.down = False
         self.status: int | None = None  # force this status on writes
         self.token = TOKEN
+        self.old = False  # an older server, without the newer endpoints
+        self.health = copy.deepcopy(HEALTH)
         self.anomalies: list[dict[str, Any]] = []
         self.rival_sets: list[dict[str, Any]] = []
+        self.objectives: list[dict[str, Any]] = []
+        self.recommendations: dict[int, dict[str, Any]] = {}
+        self.actions: dict[int, dict[str, Any]] = {}
+        self.plan: list[dict[str, Any]] = []  # the actions approving creates
+        self.interventions: list[dict[str, Any]] = []
+        self.results: list[dict[str, Any]] = []
         self.events: list[dict[str, Any]] = []
         self.backfills: list[dict[str, Any]] = []
         self.entities: dict[str, dict[str, Any]] = {}
         self.relations: set[tuple[str, str, str]] = set()
         self.investigated: list[int] = []
+        self.stream: bytes | None = None  # what /v1/stream sends before closing
         self.reject: Callable[[dict[str, Any]], bool] = lambda event: False
-
-        for method, path, handler in (
-            ("get", "/v1/health", lambda body: HEALTH),
-            ("get", "/v1/anomalies", lambda body: self.anomalies),
-            ("get", "/v1/rival-sets", lambda body: self.rival_sets),
-            ("post", "/v1/events", self._events),
-            ("post", "/v1/backfill", self._backfill),
-            ("post", "/v1/entities", self._entities),
-            ("post", "/v1/relations", self._relations),
-        ):
-            mocker.request(method, f"{URL}{path}", side_effect=self._wrap(handler))
-        mocker.delete(f"{URL}/v1/relations", side_effect=self._delete_relation)
-        mocker.post(f"{URL}/v1/anomalies/7/investigate", side_effect=self._investigate)
-        mocker.post(f"{URL}/v1/anomalies/99/investigate", status=404)
-        mocker.get(f"{URL}/v1/stream", status=404)
+        for method in ("get", "post", "delete"):
+            mocker.request(method, re.compile(f"^{URL}/v1/"), side_effect=self._route)
 
     def _respond(self, method, url, status: int, body: Any = None):
         return AiohttpClientMockResponse(method, url, status=status, json=body)
 
-    def _gate(self, method, url) -> AiohttpClientMockResponse | None:
+    async def _route(self, method, url, data):
         # The mocker does not pass headers on; the call it just recorded has them.
         headers = self.mocker.mock_calls[-1][3]
+        method, path, q = method.upper(), url.path.removeprefix("/v1"), url.query
         if self.down:
             raise TimeoutError
         if (headers or {}).get("Authorization") != f"Bearer {self.token}":
             return self._respond(method, url, 401, {"detail": "missing or invalid bearer token"})
-        return None
+        if self.status and method != "GET":
+            return self._respond(method, url, self.status, {"detail": "forced"})
+        if path == "/stream":
+            if self.stream is None:
+                return self._respond(method, url, 404)
+            return AiohttpClientMockResponse(method, url, status=200, response=self.stream)
+        body = json.loads(data) if data else None
+        try:
+            result = self._handle(method, path, q, body)
+        except KeyError:
+            return self._respond(method, url, 404, {"detail": "not found"})
+        except Conflict as exc:
+            return self._respond(method, url, 409, {"detail": str(exc)})
+        if isinstance(result, int):
+            return self._respond(method, url, result, {"detail": "invalid"} if result >= 400 else None)
+        return self._respond(method, url, 200, result)
 
-    def _wrap(self, handler):
-        async def respond(method, url, data):
-            if (refused := self._gate(method, url)) is not None:
-                return refused
-            if self.status and method.upper() != "GET":
-                return self._respond(method, url, self.status, {"detail": "forced"})
-            body = json.loads(data) if data else None
-            result = handler(body)
-            if isinstance(result, AiohttpClientMockResponse):
-                return result
-            if isinstance(result, int):
-                return self._respond(method, url, result, {"detail": "invalid"})
-            return self._respond(method, url, 200, result)
-
-        return respond
+    def _handle(self, method: str, path: str, q, body) -> Any:
+        parts = path.strip("/").split("/")
+        match (method, *parts):
+            case ("GET", "health"):
+                return self.health
+            case ("GET", "anomalies"):
+                return self.anomalies
+            case ("GET", "rival-sets"):
+                return self.rival_sets
+            case ("POST", "events"):
+                return self._ingest(body["events"], self.events)
+            case ("POST", "backfill"):
+                events = [{**e, "resolution": body["resolution"]} for e in body["events"]]
+                return self._ingest(events, self.backfills)
+            case ("POST", "entities"):
+                self.entities.update({e["id"]: e for e in body["entities"]})
+                return {"count": len(body["entities"])}
+            case ("POST", "relations"):
+                self.relations.update((r["subject"], r["predicate"], r["object"]) for r in body["relations"])
+                return {"count": len(body["relations"])}
+            case ("DELETE", "relations"):
+                self.relations.discard((q["subject"], q["predicate"], q["object"]))
+                return 204
+            case ("POST", "anomalies", anomaly_id, "investigate"):
+                if int(anomaly_id) != 7:
+                    raise KeyError(anomaly_id)
+                self.investigated.append(7)
+                return {"rival_set_id": 3, "llm": "pending"}
+        if self.old:
+            raise KeyError(path)
+        match (method, *parts):
+            case ("GET", "objectives"):
+                return self.objectives
+            case ("GET", "recommendations"):
+                # As the real server: approved recommendations cannot be listed.
+                if q.get("status", "open") not in ("open", "accepted", "rejected", "done", "withdrawn"):
+                    return 422
+                return [r for r in self.recommendations.values() if r["status"] == q.get("status", "open")]
+            case ("GET", "recommendations", rec_id):
+                return self.recommendations[int(rec_id)]
+            case ("POST", "recommendations", rec_id, ("accept" | "reject" | "done") as verb):
+                rec = self.recommendations[int(rec_id)]
+                rec["status"] = {"accept": "accepted", "reject": "rejected", "done": "done"}[verb]
+                return rec
+            case ("POST", "recommendations", rec_id, "approve"):
+                rec = self.recommendations[int(rec_id)]
+                if self.health["actions"]["halted"]:
+                    raise Conflict("actions are halted")
+                rec["status"] = "approved"
+                self.actions.update({a["id"]: copy.deepcopy(a) for a in self.plan})
+                return {"recommendation": rec, "actions": list(self.actions.values())}
+            case ("POST", "recommendations", rec_id, "cancel"):
+                rec = self.recommendations[int(rec_id)]
+                rec["status"] = "cancelled"
+                for a in self.actions.values():
+                    if a["status"] == "approved":
+                        a["status"] = "cancelled"
+                return {"recommendation": rec, "actions": list(self.actions.values())}
+            case ("POST", "interventions"):
+                self.interventions.append(body)
+                return {"id": len(self.interventions), "rival_set_id": 3, **body}
+            case ("GET", "actions"):
+                found = list(self.actions.values())
+                if q.get("due") == "true":
+                    return [a for a in found if a["status"] == "approved"]
+                return [a for a in found if q.get("status") in (None, a["status"])]
+            case ("POST", "actions", "halt"):
+                self.health["actions"]["halted"] = True
+                return {"halted": True, "plans_stopped": 0}
+            case ("POST", "actions", "resume"):
+                self.health["actions"]["halted"] = False
+                return {"halted": False}
+            case ("POST", "actions", action_id, "claim"):
+                found = self.actions[int(action_id)]
+                if found["status"] != "approved":
+                    raise Conflict(f"an action that is {found['status']} cannot be claimed")
+                found["status"] = "dispatched"
+                return found
+            case ("POST", "actions", action_id, "result"):
+                found = self.actions[int(action_id)]
+                found["status"] = body["outcome"]
+                self.results.append({"id": found["id"], **body})
+                return found
+        raise KeyError(path)
 
     def _ingest(self, events, into) -> Any:
         if any(self.reject(e) for e in events):
@@ -155,34 +276,12 @@ class FakeHorae:
         into.extend(new)
         return {"accepted": len(events), "stored": len(new), "duplicates": len(events) - len(new)}
 
-    def _events(self, body):
-        return self._ingest(body["events"], self.events)
-
-    def _backfill(self, body):
-        events = [{**e, "resolution": body["resolution"]} for e in body["events"]]
-        return self._ingest(events, self.backfills)
-
-    def _entities(self, body):
-        self.entities.update({e["id"]: e for e in body["entities"]})
-        return {"count": len(body["entities"])}
-
-    def _relations(self, body):
-        self.relations.update((r["subject"], r["predicate"], r["object"]) for r in body["relations"])
-        return {"count": len(body["relations"])}
-
-    async def _delete_relation(self, method, url, data):
-        if (refused := self._gate(method, url)) is not None:
-            return refused
-        q = url.query
-        self.relations.discard((q["subject"], q["predicate"], q["object"]))
-        return self._respond(method, url, 204)
-
-    async def _investigate(self, method, url, data):
-        self.investigated.append(7)
-        return self._respond(method, url, 200, {"rival_set_id": 3, "llm": "pending"})
-
     def events_for(self, entity: str) -> list[dict[str, Any]]:
         return [e for e in self.events if e.get("entity") == entity]
+
+
+class Conflict(Exception):
+    pass
 
 
 @pytest.fixture(autouse=True)
@@ -194,6 +293,8 @@ def fast():
         patch("custom_components.horae.forwarder.BACKOFF_MAX", 0.02),
         patch("custom_components.horae.backfill.BACKOFF_MIN", 0.01),
         patch("custom_components.horae.topology.TOPOLOGY_DEBOUNCE", 0.01),
+        patch("custom_components.horae.actions.ACTION_POLL_INTERVAL", 0.02),
+        patch("custom_components.horae.coordinator.STREAM_RETRY_MIN", 30),
     ):
         yield
 
