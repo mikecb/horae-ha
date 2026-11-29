@@ -1,0 +1,58 @@
+"""Constants for the Horae integration."""
+
+from __future__ import annotations
+
+from homeassistant.const import Platform
+
+DOMAIN = "horae"
+SOURCE = "home_assistant"
+PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
+
+CONF_URL = "url"
+CONF_TOKEN = "token"
+
+# Options
+CONF_ENTITIES = "entities"
+CONF_AREAS = "areas"
+CONF_DOMAINS = "domains"
+CONF_LABELS = "labels"
+CONF_EXCLUDE_ENTITIES = "exclude_entities"
+CONF_SYSTEM_EVENTS = "system_events"
+CONF_BACKFILL_DAYS = "backfill_days"
+CONF_BUFFER_SIZE = "buffer_size"
+
+DEFAULT_DOMAINS = ["climate", "sensor", "binary_sensor"]
+DEFAULT_SYSTEM_EVENTS = True
+DEFAULT_BACKFILL_DAYS = 0
+DEFAULT_BUFFER_SIZE = 100_000
+SERVICE_BACKFILL_DEFAULT_DAYS = 90
+
+# Forwarding
+FLUSH_INTERVAL = 5.0  # seconds between sends
+FLUSH_SIZE = 500  # pending events that trigger a send at once
+SEND_CHUNK = 1000  # events per request (Horae accepts 10,000)
+BACKOFF_MIN = 5.0
+BACKOFF_MAX = 300.0
+
+# Topology
+TOPOLOGY_DEBOUNCE = 30.0
+TOPOLOGY_CHUNK = 5000
+
+# Showing conclusions
+POLL_INTERVAL = 60  # seconds
+STREAM_RETRY_MIN = 5.0
+STREAM_RETRY_MAX = 300.0
+STREAM_RETRY_ABSENT = 3600.0  # the server has no stream endpoint yet
+
+# Back-fill
+BACKFILL_WINDOW_HOURS = 3
+BACKFILL_STATISTICS_WINDOW_DAYS = 7
+BACKFILL_CHUNK = 5000
+
+EVENT_ANOMALY = "horae_anomaly"
+
+SERVICE_BACKFILL = "backfill"
+SERVICE_INVESTIGATE = "investigate"
+ATTR_ENTRY_ID = "config_entry_id"
+ATTR_DAYS = "days"
+ATTR_ANOMALY_ID = "anomaly_id"

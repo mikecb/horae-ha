@@ -1,0 +1,52 @@
+"""Diagnostics download."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+
+from .const import CONF_TOKEN
+
+
+async def async_get_config_entry_diagnostics(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> dict[str, Any]:
+    runtime = entry.runtime_data
+    data = runtime.coordinator.data
+    forwarder = runtime.forwarder
+    return {
+        "entry": async_redact_data(dict(entry.data), {CONF_TOKEN}),
+        "options": dict(entry.options),
+        "selected_entities": len(runtime.selection.entity_ids()),
+        "horae": {
+            "reachable": data.reachable,
+            "error": data.error,
+            "health": data.health,
+            "open_anomalies": len(data.anomalies),
+            "open_rival_sets": len(data.rival_sets),
+            "stream_connected": runtime.coordinator.stream_connected,
+        },
+        "forwarder": {
+            "buffered": forwarder.buffered,
+            "sent": forwarder.sent,
+            "dropped": forwarder.dropped,
+            "rejected": forwarder.rejected,
+            "last_success": forwarder.last_success,
+            "last_error": forwarder.last_error,
+        },
+        "topology": {
+            "entities": runtime.topology.entities,
+            "relations": runtime.topology.relations,
+            "last_error": runtime.topology.last_error,
+        },
+        "system_events": {
+            "enabled": runtime.system_events is not None,
+            "logs_suppressed": runtime.system_events.logs_suppressed
+            if runtime.system_events
+            else 0,
+        },
+        "backfill": runtime.backfill.job,
+    }

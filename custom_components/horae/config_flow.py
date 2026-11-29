@@ -1,0 +1,188 @@
+"""Config flow, re-authentication, reconfiguration and options."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+import voluptuous as vol
+
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.core import callback
+from homeassistant.helpers import selector
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+from .api import HoraeAuthError, HoraeClient, HoraeError, normalize_url
+from .const import (
+    CONF_AREAS,
+    CONF_BACKFILL_DAYS,
+    CONF_BUFFER_SIZE,
+    CONF_DOMAINS,
+    CONF_ENTITIES,
+    CONF_EXCLUDE_ENTITIES,
+    CONF_LABELS,
+    CONF_SYSTEM_EVENTS,
+    CONF_TOKEN,
+    CONF_URL,
+    DEFAULT_BACKFILL_DAYS,
+    DEFAULT_BUFFER_SIZE,
+    DEFAULT_DOMAINS,
+    DEFAULT_SYSTEM_EVENTS,
+    DOMAIN,
+)
+
+_TOKEN = selector.TextSelector(
+    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
+_URL = selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.URL))
+
+
+def _schema(url: str = "") -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_URL, default=url or vol.UNDEFINED): _URL,
+            vol.Optional(CONF_TOKEN): _TOKEN,
+        }
+    )
+
+
+class HoraeConfigFlow(ConfigFlow, domain=DOMAIN):
+    VERSION = 1
+
+    async def _check(self, url: str, token: str | None) -> dict[str, str]:
+        """Validate the URL and token against GET /v1/health."""
+        if not url.startswith(("http://", "https://")):
+            return {"base": "invalid_url"}
+        client = HoraeClient(async_get_clientsession(self.hass), url, token)
+        try:
+            await client.health()
+        except HoraeAuthError:
+            return {"base": "invalid_auth"}
+        except HoraeError:
+            return {"base": "cannot_connect"}
+        return {}
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            url = normalize_url(user_input[CONF_URL])
+            token = user_input.get(CONF_TOKEN) or None
+            if not (errors := await self._check(url, token)):
+                await self.async_set_unique_id(url.lower())
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title=f"Horae ({url.split('://', 1)[1]})",
+                    data={CONF_URL: url, CONF_TOKEN: token},
+                )
+        return self.async_show_form(
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(_schema(), user_input or {}),
+            errors=errors,
+        )
+
+    async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            token = user_input.get(CONF_TOKEN) or None
+            if not (errors := await self._check(entry.data[CONF_URL], token)):
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_TOKEN: token}
+                )
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({vol.Optional(CONF_TOKEN): _TOKEN}),
+            description_placeholders={"url": entry.data[CONF_URL]},
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            url = normalize_url(user_input[CONF_URL])
+            # Leaving the token empty keeps the one already stored.
+            token = user_input.get(CONF_TOKEN) or entry.data.get(CONF_TOKEN)
+            if not (errors := await self._check(url, token)):
+                if url.lower() != entry.unique_id:
+                    await self.async_set_unique_id(url.lower())
+                    self._abort_if_unique_id_configured()
+                return self.async_update_reload_and_abort(
+                    entry, unique_id=url.lower(), data_updates={CONF_URL: url, CONF_TOKEN: token}
+                )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                _schema(entry.data[CONF_URL]), {CONF_URL: (user_input or entry.data)[CONF_URL]}
+            ),
+            errors=errors,
+        )
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return HoraeOptionsFlow()
+
+
+class HoraeOptionsFlow(OptionsFlow):
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            user_input[CONF_BACKFILL_DAYS] = int(user_input[CONF_BACKFILL_DAYS])
+            user_input[CONF_BUFFER_SIZE] = int(user_input[CONF_BUFFER_SIZE])
+            return self.async_create_entry(data=user_input)
+
+        options = self.config_entry.options
+        domains = sorted(
+            {s.domain for s in self.hass.states.async_all()}
+            | set(DEFAULT_DOMAINS)
+            | set(options.get(CONF_DOMAINS, []))
+        )
+        entities = selector.EntitySelector(selector.EntitySelectorConfig(multiple=True))
+        schema = vol.Schema(
+            {
+                vol.Optional(CONF_DOMAINS, default=[]): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=domains,
+                        multiple=True,
+                        custom_value=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(CONF_AREAS, default=[]): selector.AreaSelector(
+                    selector.AreaSelectorConfig(multiple=True)
+                ),
+                vol.Optional(CONF_LABELS, default=[]): selector.LabelSelector(
+                    selector.LabelSelectorConfig(multiple=True)
+                ),
+                vol.Optional(CONF_ENTITIES, default=[]): entities,
+                vol.Optional(CONF_EXCLUDE_ENTITIES, default=[]): entities,
+                vol.Required(CONF_SYSTEM_EVENTS, default=DEFAULT_SYSTEM_EVENTS): bool,
+                vol.Required(
+                    CONF_BACKFILL_DAYS, default=DEFAULT_BACKFILL_DAYS
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0, max=3650, step=1, mode=selector.NumberSelectorMode.BOX,
+                        unit_of_measurement="days",
+                    )
+                ),
+                vol.Required(
+                    CONF_BUFFER_SIZE, default=DEFAULT_BUFFER_SIZE
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1000, max=2_000_000, step=1000,
+                        mode=selector.NumberSelectorMode.BOX, unit_of_measurement="events",
+                    )
+                ),
+            }
+        )
+        current = {CONF_DOMAINS: DEFAULT_DOMAINS, **options}
+        return self.async_show_form(
+            step_id="init", data_schema=self.add_suggested_values_to_schema(schema, current)
+        )

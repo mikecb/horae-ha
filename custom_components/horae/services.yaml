@@ -1,0 +1,27 @@
+backfill:
+  fields:
+    days:
+      example: 90
+      selector:
+        number:
+          min: 1
+          max: 3650
+          mode: box
+          unit_of_measurement: days
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: horae
+investigate:
+  fields:
+    anomaly_id:
+      required: true
+      example: 12
+      selector:
+        number:
+          min: 1
+          mode: box
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: horae
