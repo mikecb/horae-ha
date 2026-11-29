@@ -13,11 +13,16 @@ async def test_entities_and_relations_are_sent_and_kept_current(
         config_entry_id=entry.entry_id,
         identifiers={("ecobee", "t1")},
         connections={(dr.CONNECTION_NETWORK_MAC, "AA:BB:CC:DD:EE:FF")},
-        name="Main thermostat", manufacturer="ecobee",
+        name="Main thermostat",
+        manufacturer="ecobee",
     )
     device_registry.async_update_device(device.id, area_id=hallway.id)
     climate = entity_registry.async_get_or_create(
-        "climate", "ecobee", "t1", device_id=device.id, suggested_object_id="main",
+        "climate",
+        "ecobee",
+        "t1",
+        device_id=device.id,
+        suggested_object_id="main",
         original_name="Main thermostat",
     )
     hass.states.async_set("climate.main", "heat", {"friendly_name": "Main thermostat"})
@@ -33,10 +38,16 @@ async def test_entities_and_relations_are_sent_and_kept_current(
     await wait_for(lambda: horae.relations)
 
     assert horae.entities["climate.main"] == {
-        "id": "climate.main", "kind": "Thermostat", "name": "Main thermostat",
+        "id": "climate.main",
+        "kind": "Thermostat",
+        "name": "Main thermostat",
         "source": "home_assistant",
-        "attributes": {"area": "Hallway", "integration": "ecobee", "device": "Main thermostat",
-                       "mac": "aa:bb:cc:dd:ee:ff"},
+        "attributes": {
+            "area": "Hallway",
+            "integration": "ecobee",
+            "device": "Main thermostat",
+            "mac": "aa:bb:cc:dd:ee:ff",
+        },
     }
     attic = horae.entities["sensor.attic_temperature"]
     assert attic["kind"] == "Temperature_Sensor" and attic["attributes"]["ip"] == "192.168.1.40"
@@ -55,9 +66,7 @@ async def test_entities_and_relations_are_sent_and_kept_current(
     study = area_registry.async_create("Study")
     entity_registry.async_update_entity(climate.entity_id, area_id=study.id)
     await wait_for(lambda: ("climate.main", "located_in", f"area.{study.id}") in horae.relations)
-    await wait_for(
-        lambda: ("climate.main", "located_in", f"area.{hallway.id}") not in horae.relations
-    )
+    await wait_for(lambda: ("climate.main", "located_in", f"area.{hallway.id}") not in horae.relations)
     assert horae.entities["climate.main"]["attributes"]["area"] == "Study"
 
 

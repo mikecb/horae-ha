@@ -4,9 +4,9 @@ warnings and errors from the log."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
 import logging
 import time
+from collections.abc import Callable
 from typing import Any
 
 from homeassistant.config_entries import (
@@ -19,6 +19,8 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STARTED,
     EVENT_HOMEASSISTANT_STOP,
     EVENT_STATE_CHANGED,
+)
+from homeassistant.const import (
     __version__ as HA_VERSION,
 )
 from homeassistant.core import CoreState, Event, EventStateChangedData, HomeAssistant, callback
@@ -93,18 +95,14 @@ class SystemEvents:
         if hass.state is CoreState.running:
             self._check_versions()
         else:
-            self._unsubs.append(
-                hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._started)
-            )
+            self._unsubs.append(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, self._started))
         self._unsubs.append(hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, self._stopping))
         self._unsubs.append(
             hass.bus.async_listen(
                 EVENT_STATE_CHANGED, self._update_entity_changed, event_filter=_is_update_entity
             )
         )
-        self._unsubs.append(
-            async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._entry_changed)
-        )
+        self._unsubs.append(async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, self._entry_changed))
         self._handler = _LogHandler(hass, self._logged)
         logging.getLogger().addHandler(self._handler)
 
@@ -124,14 +122,12 @@ class SystemEvents:
 
     @callback
     def _started(self, _event: Event) -> None:
-        self._send("Home Assistant started", entity=CORE, change=True,
-                   attributes={"version": HA_VERSION})
+        self._send("Home Assistant started", entity=CORE, change=True, attributes={"version": HA_VERSION})
         self._check_versions()
 
     @callback
     def _stopping(self, _event: Event) -> None:
-        self._send("Home Assistant stopping", entity=CORE, change=True,
-                   attributes={"version": HA_VERSION})
+        self._send("Home Assistant stopping", entity=CORE, change=True, attributes={"version": HA_VERSION})
 
     # Versions
 
@@ -202,21 +198,25 @@ class SystemEvents:
             reason = f": {entry.reason}" if entry.reason else ""
             self._send(
                 f"Integration {entry.domain} ({entry.title}) {what}{reason}",
-                entity=entity, severity=_FAILED[state], attributes=attributes,
+                entity=entity,
+                severity=_FAILED[state],
+                attributes=attributes,
             )
-        elif state is ConfigEntryState.LOADED and before is not None:
-            # Loading during startup is not a change; a reload or a recovery is.
-            if self._hass.state is CoreState.running:
-                self._send(
-                    f"Integration {entry.domain} ({entry.title}) loaded",
-                    entity=entity, change=True, attributes=attributes,
-                )
+            return
+        if self._hass.state is not CoreState.running:
+            return  # loading during startup is not a change; a reload or a recovery is
+        if state is ConfigEntryState.LOADED and before is not None:
+            verb = "loaded"
         elif state is ConfigEntryState.NOT_LOADED and before is ConfigEntryState.LOADED:
-            if self._hass.state is CoreState.running:
-                self._send(
-                    f"Integration {entry.domain} ({entry.title}) unloaded",
-                    entity=entity, change=True, attributes=attributes,
-                )
+            verb = "unloaded"
+        else:
+            return
+        self._send(
+            f"Integration {entry.domain} ({entry.title}) {verb}",
+            entity=entity,
+            change=True,
+            attributes=attributes,
+        )
 
     # The log
 

@@ -1,9 +1,8 @@
 import copy
 
 import pytest
-from pytest_homeassistant_custom_component.common import async_capture_events
-
 from homeassistant.exceptions import HomeAssistantError
+from pytest_homeassistant_custom_component.common import async_capture_events
 
 from custom_components.horae.const import CONF_SYSTEM_EVENTS, DOMAIN
 from custom_components.horae.wording import summarize
@@ -88,9 +87,7 @@ async def test_leading_hypothesis_sensor(hass, horae, entry):
     assert a["notes"] == ["The patio door sensor has been flaky."]
 
 
-async def test_hypothesis_sensor_follows_the_set_and_goes_when_it_closes(
-    hass, horae, entry, entity_registry
-):
+async def test_hypothesis_sensor_follows_the_set_and_goes_when_it_closes(hass, horae, entry, entity_registry):
     horae.rival_sets = [RIVAL_SET]
     await setup(hass, entry)
 
@@ -114,13 +111,13 @@ async def test_hypothesis_sensor_follows_the_set_and_goes_when_it_closes(
     ("fields", "expected"),
     [
         ({"status": "supported"}, 'Supported: "X" is associated with "E" (probability 90%).'),
-        ({"status": "supported", "basis": "interventional"},
-         'Supported: "X" causes "E" (probability 90%).'),
+        ({"status": "supported", "basis": "interventional"}, 'Supported: "X" causes "E" (probability 90%).'),
         ({"basis": "interventional"}, 'Not established: "X" may cause "E" (probability 90%).'),
-        ({"status": "registered", "basis": None, "posterior": None},
-         'Not yet tested: "X" is proposed as an explanation of "E".'),
-        ({"kind": "null", "status": "supported"},
-         'Supported: "E" may be coincidence (probability 90%).'),
+        (
+            {"status": "registered", "basis": None, "posterior": None},
+            'Not yet tested: "X" is proposed as an explanation of "E".',
+        ),
+        ({"kind": "null", "status": "supported"}, 'Supported: "E" may be coincidence (probability 90%).'),
     ],
 )
 def test_wording_claims_no_more_than_the_evidence(fields, expected):

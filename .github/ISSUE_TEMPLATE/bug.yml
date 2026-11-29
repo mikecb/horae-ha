@@ -1,0 +1,44 @@
+name: Bug report
+description: The integration does something wrong inside Home Assistant.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: And what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: integration
+    attributes:
+      label: Integration version
+      description: Shown in HACS, or in custom_components/horae/manifest.json.
+    validations:
+      required: true
+  - type: input
+    id: ha
+    attributes:
+      label: Home Assistant version
+    validations:
+      required: true
+  - type: input
+    id: horae
+    attributes:
+      label: Horae server version
+      description: The version attribute of the Reachable sensor.
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics and logs
+      description: >-
+        Attach the diagnostics download (Settings → Devices & services → Horae → ⋮ →
+        Download diagnostics; the token is redacted) and any log lines from
+        custom_components.horae.
+      render: text

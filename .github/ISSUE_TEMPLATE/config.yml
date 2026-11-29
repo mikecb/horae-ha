@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A problem with Horae itself
+    url: https://github.com/mikecb/horae/issues
+    about: Detection, hypotheses and the HTTP API belong to the Horae server, not this integration.

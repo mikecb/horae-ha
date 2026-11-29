@@ -1,9 +1,8 @@
 import logging
 
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.horae.const import CONF_SYSTEM_EVENTS
 
@@ -65,19 +64,22 @@ async def test_config_entry_failures_and_reloads(hass, horae, entry):
 
 async def test_version_changes(hass, horae, entry, hass_storage):
     hass_storage[f"horae.{entry.entry_id}.versions"] = {
-        "version": 1, "key": f"horae.{entry.entry_id}.versions",
+        "version": 1,
+        "key": f"horae.{entry.entry_id}.versions",
         "data": {"homeassistant": "2020.1.0", "update.zigbee_addon": "1.0"},
     }
-    hass.states.async_set("update.zigbee_addon", "off",
-                          {"installed_version": "1.1", "title": "Zigbee add-on"})
+    hass.states.async_set(
+        "update.zigbee_addon", "off", {"installed_version": "1.1", "title": "Zigbee add-on"}
+    )
     await setup(hass, entry)
     await wait_for(lambda: len(messages(horae)) == 2)
     assert any(m.startswith("Home Assistant Core updated from 2020.1.0 to ") for m in messages(horae))
     assert "Zigbee add-on updated from 1.0 to 1.1" in messages(horae)
 
     # An update applied while running.
-    hass.states.async_set("update.zigbee_addon", "off",
-                          {"installed_version": "1.2", "title": "Zigbee add-on"})
+    hass.states.async_set(
+        "update.zigbee_addon", "off", {"installed_version": "1.2", "title": "Zigbee add-on"}
+    )
     await wait_for(lambda: "Zigbee add-on updated from 1.1 to 1.2" in messages(horae))
     change = next(e for e in horae.events if e.get("message", "").endswith("to 1.2"))
     assert change["kind"] == "change" and change["entity"] == "update.zigbee_addon"

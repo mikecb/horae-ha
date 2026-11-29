@@ -2,7 +2,12 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.horae.const import (
-    CONF_BACKFILL_DAYS, CONF_DOMAINS, CONF_SYSTEM_EVENTS, CONF_TOKEN, CONF_URL, DOMAIN,
+    CONF_BACKFILL_DAYS,
+    CONF_DOMAINS,
+    CONF_SYSTEM_EVENTS,
+    CONF_TOKEN,
+    CONF_URL,
+    DOMAIN,
 )
 
 from .conftest import TOKEN, URL, setup
@@ -31,21 +36,15 @@ async def test_user_flow_errors_then_recovers(hass, horae):
     result = await hass.config_entries.flow.async_configure(flow, {CONF_URL: "horae.test"})
     assert result["errors"] == {"base": "invalid_url"}
 
-    result = await hass.config_entries.flow.async_configure(
-        flow, {CONF_URL: URL, CONF_TOKEN: "wrong"}
-    )
+    result = await hass.config_entries.flow.async_configure(flow, {CONF_URL: URL, CONF_TOKEN: "wrong"})
     assert result["errors"] == {"base": "invalid_auth"}
 
     horae.down = True
-    result = await hass.config_entries.flow.async_configure(
-        flow, {CONF_URL: URL, CONF_TOKEN: TOKEN}
-    )
+    result = await hass.config_entries.flow.async_configure(flow, {CONF_URL: URL, CONF_TOKEN: TOKEN})
     assert result["errors"] == {"base": "cannot_connect"}
 
     horae.down = False
-    result = await hass.config_entries.flow.async_configure(
-        flow, {CONF_URL: URL, CONF_TOKEN: TOKEN}
-    )
+    result = await hass.config_entries.flow.async_configure(flow, {CONF_URL: URL, CONF_TOKEN: TOKEN})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
 
@@ -66,13 +65,9 @@ async def test_reauth_when_token_is_refused(hass, horae, entry):
     flows = hass.config_entries.flow.async_progress_by_handler(DOMAIN)
     assert [f["step_id"] for f in flows] == ["reauth_confirm"]
 
-    result = await hass.config_entries.flow.async_configure(
-        flows[0]["flow_id"], {CONF_TOKEN: "still-wrong"}
-    )
+    result = await hass.config_entries.flow.async_configure(flows[0]["flow_id"], {CONF_TOKEN: "still-wrong"})
     assert result["errors"] == {"base": "invalid_auth"}
-    result = await hass.config_entries.flow.async_configure(
-        flows[0]["flow_id"], {CONF_TOKEN: "rotated"}
-    )
+    result = await hass.config_entries.flow.async_configure(flows[0]["flow_id"], {CONF_TOKEN: "rotated"})
     assert result["reason"] == "reauth_successful"
     await hass.async_block_till_done()
     assert entry.data[CONF_TOKEN] == "rotated"
@@ -95,8 +90,7 @@ async def test_options_flow(hass, horae, entry):
     assert result["type"] is FlowResultType.FORM
     result = await hass.config_entries.options.async_configure(
         result["flow_id"],
-        {CONF_DOMAINS: ["climate"], CONF_SYSTEM_EVENTS: False, CONF_BACKFILL_DAYS: 30,
-         "buffer_size": 5000},
+        {CONF_DOMAINS: ["climate"], CONF_SYSTEM_EVENTS: False, CONF_BACKFILL_DAYS: 30, "buffer_size": 5000},
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()

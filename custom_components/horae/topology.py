@@ -4,15 +4,19 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback, split_entity_id
 from homeassistant.helpers import (
     area_registry as ar,
+)
+from homeassistant.helpers import (
     device_registry as dr,
+)
+from homeassistant.helpers import (
     entity_registry as er,
 )
 from homeassistant.helpers.storage import Store
@@ -78,21 +82,22 @@ def build_topology(
 
     def relate(subject: str, predicate: str, object_: str) -> None:
         relations[(subject, predicate, object_)] = {
-            "subject": subject, "predicate": predicate, "object": object_, "source": SOURCE,
+            "subject": subject,
+            "predicate": predicate,
+            "object": object_,
+            "source": SOURCE,
         }
 
     def add_area(area_id: str) -> str | None:
         if (area := area_reg.async_get_area(area_id)) is None:
             return None
         key = f"area.{area_id}"
-        entities[key] = {"id": key, "kind": "Room", "name": area.name, "source": SOURCE,
-                         "attributes": {}}
+        entities[key] = {"id": key, "kind": "Room", "name": area.name, "source": SOURCE, "attributes": {}}
         return area.name
 
     def add_integration(domain: str) -> None:
         key = f"integration.{domain}"
-        entities[key] = {"id": key, "kind": "Integration", "name": domain, "source": SOURCE,
-                         "attributes": {}}
+        entities[key] = {"id": key, "kind": "Integration", "name": domain, "source": SOURCE, "attributes": {}}
 
     def add_device(device: dr.DeviceEntry) -> str:
         key = f"device.{device.id}"
@@ -104,14 +109,16 @@ def build_topology(
             "kind": "Equipment",
             "name": device.name_by_user or device.name,
             "source": SOURCE,
-            "attributes": _clean({
-                "area": area_name,
-                "manufacturer": device.manufacturer,
-                "model": device.model,
-                "sw_version": device.sw_version,
-                "hw_version": device.hw_version,
-                **_network(device),
-            }),
+            "attributes": _clean(
+                {
+                    "area": area_name,
+                    "manufacturer": device.manufacturer,
+                    "model": device.model,
+                    "sw_version": device.sw_version,
+                    "hw_version": device.hw_version,
+                    **_network(device),
+                }
+            ),
         }
         if area_name:
             relate(key, "located_in", f"area.{device.area_id}")
@@ -124,29 +131,27 @@ def build_topology(
         state = hass.states.get(entity_id)
         domain = split_entity_id(entity_id)[0]
         device = dev_reg.async_get(entry.device_id) if entry and entry.device_id else None
-        device_class = (
-            (entry.device_class or entry.original_device_class) if entry else None
-        ) or (state.attributes.get("device_class") if state else None)
+        device_class = ((entry.device_class or entry.original_device_class) if entry else None) or (
+            state.attributes.get("device_class") if state else None
+        )
         area_id = (entry.area_id if entry else None) or (device.area_id if device else None)
         area_name = add_area(area_id) if area_id else None
-        name = (
-            (state.name if state else None)
-            or (entry.name or entry.original_name if entry else None)
-        )
+        name = (state.name if state else None) or (entry.name or entry.original_name if entry else None)
         entities[entity_id] = {
             "id": entity_id,
-            "kind": KIND_BY_DEVICE_CLASS.get((domain, device_class))
-            or KIND_BY_DOMAIN.get(domain, domain),
+            "kind": KIND_BY_DEVICE_CLASS.get((domain, device_class)) or KIND_BY_DOMAIN.get(domain, domain),
             "name": name,
             "source": SOURCE,
-            "attributes": _clean({
-                "area": area_name,
-                "integration": entry.platform if entry else None,
-                "device": device.name_by_user or device.name if device else None,
-                "device_class": device_class,
-                "unit": state.attributes.get("unit_of_measurement") if state else None,
-                **_network(device, state.attributes if state else None),
-            }),
+            "attributes": _clean(
+                {
+                    "area": area_name,
+                    "integration": entry.platform if entry else None,
+                    "device": device.name_by_user or device.name if device else None,
+                    "device_class": device_class,
+                    "unit": state.attributes.get("unit_of_measurement") if state else None,
+                    **_network(device, state.attributes if state else None),
+                }
+            ),
         }
         if area_name:
             relate(entity_id, "located_in", f"area.{area_id}")

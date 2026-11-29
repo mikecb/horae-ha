@@ -1,0 +1,17 @@
+name: Feature request
+description: Something the integration should send, show or do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you would like
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: What it is for
+      description: The integration forwards and displays; analysis belongs in Horae.
+    validations:
+      required: true

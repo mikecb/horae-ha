@@ -1,7 +1,12 @@
-from datetime import timezone
+from datetime import UTC
 
-from custom_components.horae.const import CONF_BUFFER_SIZE, CONF_DOMAINS, CONF_ENTITIES, \
-    CONF_EXCLUDE_ENTITIES, CONF_SYSTEM_EVENTS
+from custom_components.horae.const import (
+    CONF_BUFFER_SIZE,
+    CONF_DOMAINS,
+    CONF_ENTITIES,
+    CONF_EXCLUDE_ENTITIES,
+    CONF_SYSTEM_EVENTS,
+)
 
 from .conftest import setup, wait_for
 
@@ -13,13 +18,21 @@ async def test_state_changes_reach_horae(hass, horae, entry):
     await setup(hass, entry)
 
     hass.states.async_set(
-        "sensor.living_room_temperature", "21.4",
+        "sensor.living_room_temperature",
+        "21.4",
         {"unit_of_measurement": "°C", "device_class": "temperature", "friendly_name": "x"},
     )
     hass.states.async_set(
-        "climate.main", "heat",
-        {"hvac_action": "heating", "temperature": 21.0, "current_temperature": 20.4,
-         "fan_mode": "auto", "current_humidity": 40, "supported_features": 1},
+        "climate.main",
+        "heat",
+        {
+            "hvac_action": "heating",
+            "temperature": 21.0,
+            "current_temperature": 20.4,
+            "fan_mode": "auto",
+            "current_humidity": 40,
+            "supported_features": 1,
+        },
     )
     hass.states.async_set("light.hall", "on")  # light is not a selected domain
     await wait_for(lambda: len(horae.events) == 2)
@@ -27,7 +40,7 @@ async def test_state_changes_reach_horae(hass, horae, entry):
     reading = horae.events_for("sensor.living_room_temperature")[0]
     state = hass.states.get("sensor.living_room_temperature")
     assert reading == {
-        "time": state.last_updated.astimezone(timezone.utc).isoformat(),
+        "time": state.last_updated.astimezone(UTC).isoformat(),
         "source": "home_assistant",
         "entity": "sensor.living_room_temperature",
         "value": 21.4,
@@ -37,8 +50,11 @@ async def test_state_changes_reach_horae(hass, horae, entry):
     climate = horae.events_for("climate.main")[0]
     assert climate["state"] == "heat" and "value" not in climate
     assert climate["attributes"] == {
-        "current_temperature": 20.4, "temperature": 21.0, "hvac_action": "heating",
-        "fan_mode": "auto", "current_humidity": 40,
+        "current_temperature": 20.4,
+        "temperature": 21.0,
+        "hvac_action": "heating",
+        "fan_mode": "auto",
+        "current_humidity": 40,
     }
     assert not horae.events_for("light.hall")
 
@@ -67,9 +83,7 @@ async def test_selection_by_entity_area_label_and_exclusion(
 ):
     area = area_registry.async_create("Hallway")
     label = label_registry.async_create("Horae")
-    device = device_registry.async_get_or_create(
-        config_entry_id=entry.entry_id, identifiers={("test", "d1")}
-    )
+    device = device_registry.async_get_or_create(config_entry_id=entry.entry_id, identifiers={("test", "d1")})
     device_registry.async_update_device(device.id, area_id=area.id)
     by_area = entity_registry.async_get_or_create("switch", "test", "a", device_id=device.id)
     by_label = entity_registry.async_get_or_create("switch", "test", "b")
@@ -77,18 +91,31 @@ async def test_selection_by_entity_area_label_and_exclusion(
     hass.config_entries.async_update_entry(
         entry,
         options={
-            **NO_SYSTEM, CONF_DOMAINS: ["sensor"], "areas": [area.id], "labels": [label.label_id],
-            CONF_ENTITIES: ["light.chosen"], CONF_EXCLUDE_ENTITIES: ["sensor.noisy"],
+            **NO_SYSTEM,
+            CONF_DOMAINS: ["sensor"],
+            "areas": [area.id],
+            "labels": [label.label_id],
+            CONF_ENTITIES: ["light.chosen"],
+            CONF_EXCLUDE_ENTITIES: ["sensor.noisy"],
         },
     )
     await setup(hass, entry)
 
-    for entity_id in (by_area.entity_id, by_label.entity_id, "light.chosen", "sensor.noisy",
-                      "switch.other", "sensor.kept"):
+    for entity_id in (
+        by_area.entity_id,
+        by_label.entity_id,
+        "light.chosen",
+        "sensor.noisy",
+        "switch.other",
+        "sensor.kept",
+    ):
         hass.states.async_set(entity_id, "on")
     await wait_for(lambda: len(horae.events) == 4)
     assert {e["entity"] for e in horae.events} == {
-        by_area.entity_id, by_label.entity_id, "light.chosen", "sensor.kept",
+        by_area.entity_id,
+        by_label.entity_id,
+        "light.chosen",
+        "sensor.kept",
     }
     # Horae's own entities are never sent back to it.
     assert not any(e["entity"].startswith("sensor.horae") for e in horae.events)

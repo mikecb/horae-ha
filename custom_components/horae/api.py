@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
 import aiohttp
-
 from homeassistant.helpers.json import json_dumps
 
 TIMEOUT = aiohttp.ClientTimeout(total=30)
@@ -77,20 +75,16 @@ class HoraeClient:
                 if resp.status == 204:
                     return None
                 return await resp.json()
-        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as exc:
+        except (TimeoutError, aiohttp.ClientError, ValueError) as exc:
             raise HoraeConnectionError(f"{type(exc).__name__}: {exc}") from exc
 
     async def health(self) -> dict[str, Any]:
         return await self._request("GET", "/health")
 
     async def post_events(self, events: list[dict[str, Any]]) -> dict[str, Any]:
-        return await self._request(
-            "POST", "/events", body={"events": events}, timeout=INGEST_TIMEOUT
-        )
+        return await self._request("POST", "/events", body={"events": events}, timeout=INGEST_TIMEOUT)
 
-    async def post_backfill(
-        self, events: list[dict[str, Any]], resolution: str
-    ) -> dict[str, Any]:
+    async def post_backfill(self, events: list[dict[str, Any]], resolution: str) -> dict[str, Any]:
         return await self._request(
             "POST",
             "/backfill",
@@ -154,5 +148,5 @@ class HoraeClient:
                         if field == "data" and "data" in event:
                             value = f"{event['data']}\n{value}"
                         event[field] = value
-        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+        except (TimeoutError, aiohttp.ClientError) as exc:
             raise HoraeConnectionError(f"{type(exc).__name__}: {exc}") from exc

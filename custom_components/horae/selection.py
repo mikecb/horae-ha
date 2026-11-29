@@ -6,7 +6,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback, split_entity_id
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 
 from .const import (
     CONF_AREAS,
@@ -64,9 +65,5 @@ class Selection:
     def entity_ids(self) -> list[str]:
         """Every selected entity that currently has a state or a registry entry."""
         ids = set(self._hass.states.async_entity_ids())
-        ids.update(
-            e.entity_id
-            for e in er.async_get(self._hass).entities.values()
-            if e.disabled_by is None
-        )
+        ids.update(e.entity_id for e in er.async_get(self._hass).entities.values() if e.disabled_by is None)
         return sorted(i for i in ids if self.selected(i))

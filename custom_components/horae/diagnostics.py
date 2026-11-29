@@ -11,9 +11,7 @@ from homeassistant.core import HomeAssistant
 from .const import CONF_TOKEN
 
 
-async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
-) -> dict[str, Any]:
+async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
     runtime = entry.runtime_data
     data = runtime.coordinator.data
     forwarder = runtime.forwarder
@@ -44,9 +42,7 @@ async def async_get_config_entry_diagnostics(
         },
         "system_events": {
             "enabled": runtime.system_events is not None,
-            "logs_suppressed": runtime.system_events.logs_suppressed
-            if runtime.system_events
-            else 0,
+            "logs_suppressed": runtime.system_events.logs_suppressed if runtime.system_events else 0,
         },
         "backfill": runtime.backfill.job,
     }

@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections import deque
 from collections.abc import Callable
 from datetime import datetime
-import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -74,9 +74,7 @@ class Forwarder:
         self._unsub = self._hass.bus.async_listen(
             EVENT_STATE_CHANGED, self._on_state_changed, event_filter=self._wanted
         )
-        self._task = self._entry.async_create_background_task(
-            self._hass, self._run(), "horae forwarder"
-        )
+        self._task = self._entry.async_create_background_task(self._hass, self._run(), "horae forwarder")
 
     async def async_stop(self) -> None:
         """Stop listening and make one last attempt to empty the queue."""
@@ -95,9 +93,7 @@ class Forwarder:
                 while self._queue:
                     await self._send_front()
         except (HoraeAuthError, HoraeConnectionError, TimeoutError):
-            _LOGGER.warning(
-                "%d events could not be delivered to Horae before stopping", len(self._queue)
-            )
+            _LOGGER.warning("%d events could not be delivered to Horae before stopping", len(self._queue))
 
     @callback
     def _wanted(self, data: EventStateChangedData) -> bool:
@@ -117,9 +113,7 @@ class Forwarder:
             self._queue.popleft()
             self.dropped += 1
             if self.dropped == 1 or self.dropped % 1000 == 0:
-                _LOGGER.warning(
-                    "The buffer for Horae is full; %d events dropped so far", self.dropped
-                )
+                _LOGGER.warning("The buffer for Horae is full; %d events dropped so far", self.dropped)
         if len(self._queue) >= FLUSH_SIZE:
             self._wake.set()
 

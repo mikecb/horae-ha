@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
 import json
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import patch
 
@@ -30,28 +30,54 @@ HEALTH = {
 }
 
 ANOMALY = {
-    "id": 7, "series": "reading:sensor.living_room_temperature",
-    "entity": "sensor.living_room_temperature", "template_id": None,
-    "start": "2026-11-29T10:00:00Z", "end": "2026-11-29T10:30:00Z", "status": "open",
-    "direction": "low", "peak_score": 6.1, "peak_time": "2026-11-29T10:20:00Z",
-    "peak_observed": 16.0, "peak_expected": 21.0, "model": "baseline", "origin": "live",
+    "id": 7,
+    "series": "reading:sensor.living_room_temperature",
+    "entity": "sensor.living_room_temperature",
+    "template_id": None,
+    "start": "2026-11-29T10:00:00Z",
+    "end": "2026-11-29T10:30:00Z",
+    "status": "open",
+    "direction": "low",
+    "peak_score": 6.1,
+    "peak_time": "2026-11-29T10:20:00Z",
+    "peak_observed": 16.0,
+    "peak_expected": 21.0,
+    "model": "baseline",
+    "origin": "live",
 }
 
 
 def hypothesis(id_: int, title: str, posterior: float | None, **extra: Any) -> dict[str, Any]:
     return {
-        "id": id_, "rival_set_id": 3, "kind": "cause", "title": title, "prior": 1.0,
-        "source": "statistical", "status": "testing", "posterior": posterior,
-        "basis": "observational", "rationale": None,
-        "registered_at": "2026-11-29T10:31:00Z", "updated": "2026-11-29T10:32:00Z", **extra,
+        "id": id_,
+        "rival_set_id": 3,
+        "kind": "cause",
+        "title": title,
+        "prior": 1.0,
+        "source": "statistical",
+        "status": "testing",
+        "posterior": posterior,
+        "basis": "observational",
+        "rationale": None,
+        "registered_at": "2026-11-29T10:31:00Z",
+        "updated": "2026-11-29T10:32:00Z",
+        **extra,
     }
 
 
 RIVAL_SET = {
-    "id": 3, "title": "Living room colder than forecast", "effect": {}, "anomaly_id": 7,
-    "since": "2026-11-01T00:00:00Z", "until": None, "window_seconds": 3600,
-    "stratify": "time_of_day", "exclude": [], "status": "open",
-    "created": "2026-11-29T10:31:00Z", "evaluated_at": "2026-11-29T10:32:00Z",
+    "id": 3,
+    "title": "Living room colder than forecast",
+    "effect": {},
+    "anomaly_id": 7,
+    "since": "2026-11-01T00:00:00Z",
+    "until": None,
+    "window_seconds": 3600,
+    "stratify": "time_of_day",
+    "exclude": [],
+    "status": "open",
+    "created": "2026-11-29T10:31:00Z",
+    "evaluated_at": "2026-11-29T10:32:00Z",
     "notes": [{"source": "llm", "text": "The patio door sensor has been flaky."}],
     "hypotheses": [
         hypothesis(11, "Patio door open", 0.62),
@@ -101,7 +127,7 @@ class FakeHorae:
         # The mocker does not pass headers on; the call it just recorded has them.
         headers = self.mocker.mock_calls[-1][3]
         if self.down:
-            raise asyncio.TimeoutError
+            raise TimeoutError
         if (headers or {}).get("Authorization") != f"Bearer {self.token}":
             return self._respond(method, url, 401, {"detail": "missing or invalid bearer token"})
         return None

@@ -1,0 +1,23 @@
+# Tooling only. The integration is not a Python package: Home Assistant loads
+# custom_components/horae directly, and manifest.json carries its version.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+ignore = [
+    "SIM105",  # try/except/pass reads more plainly than contextlib.suppress
+    "SIM108",  # an if/else block is sometimes clearer than a ternary
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["custom_components.horae"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E731"]  # small lambdas keep test set-up short

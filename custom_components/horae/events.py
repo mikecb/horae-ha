@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import math
+from datetime import UTC, datetime
 from typing import Any
 
 from homeassistant.core import State, split_entity_id
@@ -37,7 +37,7 @@ DOMAIN_ATTRIBUTES: dict[str, tuple[str, ...]] = {
 
 
 def iso(t: datetime) -> str:
-    return t.astimezone(timezone.utc).isoformat()
+    return t.astimezone(UTC).isoformat()
 
 
 def meaningful_attributes(domain: str, attributes: Any) -> dict[str, Any]:

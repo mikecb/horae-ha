@@ -1,5 +1,10 @@
 # Horae for Home Assistant
 
+[![CI](https://github.com/mikecb/horae-ha/actions/workflows/ci.yml/badge.svg)](https://github.com/mikecb/horae-ha/actions/workflows/ci.yml)
+[![Validate](https://github.com/mikecb/horae-ha/actions/workflows/validate.yml/badge.svg)](https://github.com/mikecb/horae-ha/actions/workflows/validate.yml)
+[![HACS](https://img.shields.io/badge/HACS-custom-41BDF5.svg)](https://hacs.xyz)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+
 The Home Assistant integration for [Horae](https://github.com/mikecb/horae). It sends
 Home Assistant's data to a Horae server and shows what Horae concludes. It does no
 analysis of its own: it forwards and displays, and Horae reasons.
@@ -142,12 +147,26 @@ These wait on Horae endpoints that do not exist yet:
 
 ```sh
 python -m venv .venv && . .venv/bin/activate
-pip install -r requirements_test.txt
+pip install -r requirements_test.txt ruff pre-commit
+pre-commit install
 pytest
 ```
 
 The tests run the integration inside Home Assistant's test harness against a
-mocked Horae API (`tests/conftest.py`).
+mocked Horae API (`tests/conftest.py`). `ruff check .` and `ruff format --check .`
+must pass.
+
+Three workflows run on GitHub:
+
+| Workflow | Runs |
+|---|---|
+| CI | Lint and tests, on pull requests and on `main`. |
+| Validate | Home Assistant's `hassfest` and the HACS checks, on pull requests, on `main` and daily. |
+| Release | Publishes a GitHub release when a `v*` tag is pushed. |
+
+To release, set `version` in `custom_components/horae/manifest.json`, merge, and
+push a matching tag (`v0.1.0` for version `0.1.0`). The release workflow refuses
+a tag that does not match. HACS offers users the latest release.
 
 | Module | Does |
 |---|---|
@@ -160,3 +179,7 @@ mocked Horae API (`tests/conftest.py`).
 | `backfill.py` | Resumable history back-fill. |
 | `coordinator.py` | Polling, the stream, and `horae_anomaly`. |
 | `wording.py` | How a hypothesis is put into words. |
+
+## Licence
+
+[MIT](LICENSE).

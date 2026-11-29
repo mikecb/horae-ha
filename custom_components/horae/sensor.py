@@ -28,10 +28,20 @@ async def async_setup_entry(
     async_add_entities(
         [
             OpenAnomaliesSensor(coordinator, entry),
-            ForwarderSensor(entry, runtime.forwarder, "dropped_events", lambda f: f.dropped,
-                            SensorStateClass.TOTAL_INCREASING),
-            ForwarderSensor(entry, runtime.forwarder, "buffered_events", lambda f: f.buffered,
-                            SensorStateClass.MEASUREMENT),
+            ForwarderSensor(
+                entry,
+                runtime.forwarder,
+                "dropped_events",
+                lambda f: f.dropped,
+                SensorStateClass.TOTAL_INCREASING,
+            ),
+            ForwarderSensor(
+                entry,
+                runtime.forwarder,
+                "buffered_events",
+                lambda f: f.buffered,
+                SensorStateClass.MEASUREMENT,
+            ),
             BackfillSensor(entry, runtime.backfill),
         ]
     )
@@ -47,9 +57,7 @@ async def async_setup_entry(
         if not data.reachable:
             return
         new = [
-            RivalSetSensor(coordinator, entry, set_id)
-            for set_id in data.rival_sets
-            if set_id not in tracked
+            RivalSetSensor(coordinator, entry, set_id) for set_id in data.rival_sets if set_id not in tracked
         ]
         for sensor in new:
             tracked[sensor.set_id] = sensor
@@ -87,12 +95,19 @@ class OpenAnomaliesSensor(CoordinatorEntity[HoraeCoordinator], SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        keys = ("id", "series", "entity", "direction", "start", "end", "peak_score",
-                "peak_observed", "peak_expected")
+        keys = (
+            "id",
+            "series",
+            "entity",
+            "direction",
+            "start",
+            "end",
+            "peak_score",
+            "peak_observed",
+            "peak_expected",
+        )
         return {
-            "anomalies": [
-                {k: a.get(k) for k in keys} for a in self.coordinator.data.anomalies[:MAX_LISTED]
-            ]
+            "anomalies": [{k: a.get(k) for k in keys} for a in self.coordinator.data.anomalies[:MAX_LISTED]]
         }
 
 
@@ -125,9 +140,7 @@ class RivalSetSensor(CoordinatorEntity[HoraeCoordinator], SensorEntity):
 
     @property
     def _leading(self) -> dict[str, Any] | None:
-        hypotheses = [
-            h for h in (self._set or {}).get("hypotheses", []) if h.get("status") != "stale"
-        ]
+        hypotheses = [h for h in (self._set or {}).get("hypotheses", []) if h.get("status") != "stale"]
         return hypotheses[0] if hypotheses else None
 
     @property

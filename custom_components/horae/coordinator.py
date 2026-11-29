@@ -4,9 +4,9 @@ one, by listening to its event stream."""
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass, field
 from datetime import timedelta
-import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -96,9 +96,7 @@ class HoraeCoordinator(DataUpdateCoordinator[HoraeData]):
         self._known = current
 
     def start_stream(self) -> None:
-        self.config_entry.async_create_background_task(
-            self.hass, self._listen(), "horae stream"
-        )
+        self.config_entry.async_create_background_task(self.hass, self._listen(), "horae stream")
 
     async def _listen(self) -> None:
         """Refresh as soon as Horae says something happened. Polling carries

@@ -8,9 +8,9 @@ stopped after a restart. Resuming may resend a window; Horae skips repeats.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from datetime import datetime, timedelta
-import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -62,9 +62,7 @@ class Backfill:
         """Percent of the requested period that has been sent."""
         if not self.job:
             return None
-        start, end, cursor = (
-            dt_util.parse_datetime(self.job[k]) for k in ("start", "end", "cursor")
-        )
+        start, end, cursor = (dt_util.parse_datetime(self.job[k]) for k in ("start", "end", "cursor"))
         return round(100 * (cursor - start) / (end - start), 1)
 
     async def async_load(self) -> None:
@@ -106,9 +104,7 @@ class Backfill:
         self._spawn()
 
     def _spawn(self) -> None:
-        self._task = self._entry.async_create_background_task(
-            self._hass, self._run(), "horae backfill"
-        )
+        self._task = self._entry.async_create_background_task(self._hass, self._run(), "horae backfill")
 
     async def async_stop(self) -> None:
         if self._task and not self._task.done():
@@ -137,7 +133,9 @@ class Backfill:
         entity_ids = self._selection.entity_ids()
         _LOGGER.info(
             "Back-filling %d entities to Horae from %s (resuming at %s)",
-            len(entity_ids), start, cursor,
+            len(entity_ids),
+            start,
+            cursor,
         )
         try:
             while cursor < end and entity_ids:
@@ -229,9 +227,7 @@ def _read_statistics(
         return []
     units = {
         statistic_id: meta.get("unit_of_measurement")
-        for statistic_id, (_, meta) in statistics.get_metadata(
-            hass, statistic_ids=set(rows_by_id)
-        ).items()
+        for statistic_id, (_, meta) in statistics.get_metadata(hass, statistic_ids=set(rows_by_id)).items()
     }
     events: list[dict[str, Any]] = []
     for statistic_id, rows in rows_by_id.items():

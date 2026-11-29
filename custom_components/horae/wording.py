@@ -35,14 +35,14 @@ def summarize(hypothesis: dict[str, Any], effect_title: str) -> str:
     kind = hypothesis.get("kind")
     standing = "Supported" if established(hypothesis) else "Not established"
     if kind == "null":
-        return f"{standing}: \"{effect_title}\" may be coincidence{chance}."
+        return f'{standing}: "{effect_title}" may be coincidence{chance}.'
     if kind == "catch_all":
-        return f"{standing}: \"{effect_title}\" may have a cause nobody has proposed{chance}."
+        return f'{standing}: "{effect_title}" may have a cause nobody has proposed{chance}.'
     relation = relationship(hypothesis)
     if relation == "untested":
-        return f"Not yet tested: \"{title}\" is proposed as an explanation of \"{effect_title}\"."
+        return f'Not yet tested: "{title}" is proposed as an explanation of "{effect_title}".'
     if relation == "causes":
         verb = "causes" if established(hypothesis) else "may cause"
     else:
         verb = "is associated with" if established(hypothesis) else "may be associated with"
-    return f"{standing}: \"{title}\" {verb} \"{effect_title}\"{chance}."
+    return f'{standing}: "{title}" {verb} "{effect_title}"{chance}.'

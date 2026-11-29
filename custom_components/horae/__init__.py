@@ -6,11 +6,10 @@ It does no analysis: it forwards and displays, and Horae reasons.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
+from dataclasses import dataclass
 
 import voluptuous as vol
-
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import (
@@ -73,10 +72,7 @@ type HoraeConfigEntry = ConfigEntry[HoraeRuntime]
 
 def _entry_for(call: ServiceCall) -> HoraeConfigEntry:
     """The config entry a service call is aimed at; the only one, if not said."""
-    loaded = [
-        e for e in call.hass.config_entries.async_entries(DOMAIN)
-        if e.state is ConfigEntryState.LOADED
-    ]
+    loaded = [e for e in call.hass.config_entries.async_entries(DOMAIN) if e.state is ConfigEntryState.LOADED]
     if entry_id := call.data.get(ATTR_ENTRY_ID):
         loaded = [e for e in loaded if e.entry_id == entry_id]
     if len(loaded) != 1:
@@ -91,8 +87,10 @@ def _entry_for(call: ServiceCall) -> HoraeConfigEntry:
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     async def backfill(call: ServiceCall) -> None:
         entry = _entry_for(call)
-        days = call.data.get(ATTR_DAYS) or entry.options.get(CONF_BACKFILL_DAYS) or (
-            SERVICE_BACKFILL_DEFAULT_DAYS
+        days = (
+            call.data.get(ATTR_DAYS)
+            or entry.options.get(CONF_BACKFILL_DAYS)
+            or (SERVICE_BACKFILL_DEFAULT_DAYS)
         )
         entry.runtime_data.backfill.async_begin(days)
 
@@ -124,14 +122,10 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: HoraeConfigEntry) -> bool:
     options = entry.options
-    client = HoraeClient(
-        async_get_clientsession(hass), entry.data[CONF_URL], entry.data.get(CONF_TOKEN)
-    )
+    client = HoraeClient(async_get_clientsession(hass), entry.data[CONF_URL], entry.data.get(CONF_TOKEN))
     selection = Selection(hass, options)
     coordinator = HoraeCoordinator(hass, entry, client)
-    forwarder = Forwarder(
-        hass, entry, client, selection, options.get(CONF_BUFFER_SIZE, DEFAULT_BUFFER_SIZE)
-    )
+    forwarder = Forwarder(hass, entry, client, selection, options.get(CONF_BUFFER_SIZE, DEFAULT_BUFFER_SIZE))
     topology = TopologySync(hass, entry, client, selection)
     backfill = Backfill(hass, entry, client, selection)
     system_events = (
