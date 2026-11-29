@@ -7,7 +7,7 @@ asyncio_mode = "auto"
 
 [tool.ruff]
 line-length = 110
-target-version = "py313"
+target-version = "py313"  # Home Assistant 2026.2 still ran on 3.13
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM"]

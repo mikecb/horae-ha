@@ -25,7 +25,7 @@ Then go to **Settings → Devices & services → Add integration → Horae** and
 Both are checked against `GET /v1/health`. If the token is later refused, Home
 Assistant asks for a new one. The URL can be changed with **Reconfigure**.
 
-Needs Home Assistant 2026.2 or later.
+Needs Home Assistant 2026.2 or later. CI tests against 2026.2 and the current release.
 
 ## What is sent
 

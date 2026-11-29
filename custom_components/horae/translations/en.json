@@ -5,7 +5,7 @@
         "title": "Connect to Horae",
         "data": {"url": "Base URL", "token": "Bearer token"},
         "data_description": {
-          "url": "For example http://nas.local:8750",
+          "url": "The address and port of the Horae server. The port is 8750 unless you changed it.",
           "token": "One of the tokens in HORAE_TOKENS on the server. Leave empty only if the server has authentication disabled."
         }
       },
@@ -23,7 +23,7 @@
     "error": {
       "cannot_connect": "Horae could not be reached at that address.",
       "invalid_auth": "Horae refused the token.",
-      "invalid_url": "The URL must start with http:// or https://."
+      "invalid_url": "The URL must start with http or https."
     },
     "abort": {
       "already_configured": "This Horae server is already set up.",

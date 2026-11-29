@@ -17,7 +17,7 @@ async def test_entities_and_relations_are_sent_and_kept_current(
         manufacturer="ecobee",
     )
     device_registry.async_update_device(device.id, area_id=hallway.id)
-    climate = entity_registry.async_get_or_create(
+    entity_registry.async_get_or_create(
         "climate",
         "ecobee",
         "t1",
@@ -64,7 +64,7 @@ async def test_entities_and_relations_are_sent_and_kept_current(
 
     # Moving the thermostat replaces the relation that no longer holds.
     study = area_registry.async_create("Study")
-    entity_registry.async_update_entity(climate.entity_id, area_id=study.id)
+    device_registry.async_update_device(device.id, area_id=study.id)
     await wait_for(lambda: ("climate.main", "located_in", f"area.{study.id}") in horae.relations)
     await wait_for(lambda: ("climate.main", "located_in", f"area.{hallway.id}") not in horae.relations)
     assert horae.entities["climate.main"]["attributes"]["area"] == "Study"
