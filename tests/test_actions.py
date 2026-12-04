@@ -40,8 +40,30 @@ async def test_a_due_action_is_claimed_carried_out_and_reported(hass, horae, ent
     assert horae.results[1]["previous_state"] == "on"
 
 
+async def test_only_the_allow_list_is_registered_and_the_rest_is_left_alone(hass, horae, entry):
+    """Horae lets a connector claim only what it registered, so an action on
+    an entity off the list is left for another connector, not taken and refused."""
+    await acting(hass, horae, entry, {**ACTING, CONF_ACTION_ENTITIES: ["fan.attic", "lock.front_door"]})
+    horae.actions = {41: action(41, "test", "on", entity="fan.kitchen")}
+    await setup(hass, entry)
+    await wait_for(lambda: horae.connector is not None)
+    assert horae.connector == {
+        "system": "home_assistant",
+        "version": "0.3.0",
+        "parts": ["events", "topology", "actions"],
+        # Only what Home Assistant can switch on and off, whatever is listed.
+        "capabilities": [{"operation": "set_state", "entities": ["fan.attic"]}],
+    }
+    runner = entry.runtime_data.actions
+    await wait_for(lambda: runner.last_claim_refused is not None)
+    assert "has not registered" in runner.last_claim_refused
+    assert horae.actions[41]["status"] == "approved" and not horae.results
+
+
 async def test_what_is_not_allowed_is_refused_at_once_not_left_to_time_out(hass, horae, entry):
+    """Should Horae ever let a claim through, the allow-list here still holds."""
     turn_on, _ = await acting(hass, horae, entry)
+    horae.check_claims = False
     lock_turn_on = async_mock_service(hass, "lock", "turn_on")
     horae.actions = {
         # Not on the user's list, whatever Horae's own levers say.
@@ -72,6 +94,7 @@ async def test_what_is_not_allowed_is_refused_at_once_not_left_to_time_out(hass,
 async def test_a_lock_is_refused_even_if_someone_puts_it_on_the_list(hass, horae, entry):
     await acting(hass, horae, entry, {**ACTING, CONF_ACTION_ENTITIES: ["lock.front_door"]})
     lock_turn_on = async_mock_service(hass, "lock", "turn_on")
+    horae.check_claims = False
     horae.actions = {42: action(42, "remedy", "on", entity="lock.front_door")}
     await setup(hass, entry)
     await wait_for(lambda: horae.results)

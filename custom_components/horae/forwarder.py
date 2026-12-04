@@ -14,7 +14,7 @@ from homeassistant.const import EVENT_STATE_CHANGED
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.util import dt as dt_util
 
-from .api import HoraeAuthError, HoraeClient, HoraeConnectionError, HoraeRequestError
+from .api import HoraeAuthError, HoraeClient, HoraeConnectionError, HoraeForbiddenError, HoraeRequestError
 from .const import BACKOFF_MAX, BACKOFF_MIN, FLUSH_INTERVAL, FLUSH_SIZE, SEND_CHUNK
 from .events import same_meaning, state_to_event
 from .selection import Selection
@@ -92,7 +92,7 @@ class Forwarder:
             async with asyncio.timeout(10):
                 while self._queue:
                     await self._send_front()
-        except (HoraeAuthError, HoraeConnectionError, TimeoutError):
+        except (HoraeAuthError, HoraeConnectionError, HoraeForbiddenError, TimeoutError):
             _LOGGER.warning("%d events could not be delivered to Horae before stopping", len(self._queue))
 
     @callback
@@ -137,6 +137,14 @@ class Forwarder:
                 self._entry.async_start_reauth(self._hass)
                 self._notify()
                 await asyncio.sleep(BACKOFF_MAX)
+            except HoraeForbiddenError as exc:
+                # The token lacks the ingest role. Keep the events: they are
+                # fine, and a token with the role may yet be configured.
+                if self.last_error is None:
+                    _LOGGER.warning("Horae refused events from this token: %s", exc.detail)
+                self.last_error = exc.detail
+                self._notify()
+                await asyncio.sleep(BACKOFF_MAX)
             except HoraeConnectionError as exc:
                 if self.last_error is None:
                     _LOGGER.warning("Horae is not accepting events (%s); buffering", exc)
@@ -163,6 +171,8 @@ class Forwarder:
         offending events and discard only those."""
         try:
             await self._client.post_events(chunk)
+        except HoraeForbiddenError:
+            raise  # about the token, not the events
         except HoraeRequestError as exc:
             if len(chunk) == 1:
                 self.rejected += 1

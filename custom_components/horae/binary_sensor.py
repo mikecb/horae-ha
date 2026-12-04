@@ -54,6 +54,9 @@ class ReachableSensor(CoordinatorEntity[HoraeCoordinator], BinarySensorEntity):
             "objectives": health.get("objectives"),
             "actions": health.get("actions"),
             "stream_connected": self.coordinator.stream_connected,
+            "site": health.get("site"),
+            "roles": sorted(data.roles) if data.roles is not None else None,
+            "connectors": health.get("connectors"),
         }
         if data.error:
             attributes["error"] = data.error

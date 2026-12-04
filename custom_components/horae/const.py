@@ -58,6 +58,14 @@ BACKFILL_WINDOW_HOURS = 3
 BACKFILL_STATISTICS_WINDOW_DAYS = 7
 BACKFILL_CHUNK = 5000
 
+# Registering as a connector. Horae counts one silent for fifteen minutes as gone.
+REGISTER_INTERVAL = 300.0
+REGISTER_RETRY = 30.0
+REGISTER_RETRY_ABSENT = 3600.0  # the server is too old to take registrations
+
+# Roles a token can hold. With Horae's simplest setup every token holds all.
+ROLES = frozenset({"read", "ingest", "propose", "execute", "approve"})
+
 # Carrying out actions
 ACTION_POLL_INTERVAL = 30.0
 # The only operation Horae asks for today, and the only domains it is mapped to.

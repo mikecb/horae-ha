@@ -24,11 +24,13 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .actions import ActionRunner
 from .api import HoraeClient, HoraeError
 from .backfill import Backfill
+from .connector import Registration, connector_spec
 from .const import (
     ATTR_ANOMALY_ID,
     ATTR_DAYS,
@@ -81,6 +83,7 @@ class HoraeRuntime:
     topology: TopologySync
     backfill: Backfill
     system_events: SystemEvents | None
+    registration: Registration
     actions: ActionRunner | None = None
 
     def wake_actions(self) -> None:
@@ -230,16 +233,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: HoraeConfigEntry) -> boo
 
     # Carrying out actions is off unless the user turned it on, and then only
     # for the entities they listed.
-    actions = (
-        ActionRunner(hass, entry, client, set(options.get(CONF_ACTION_ENTITIES, [])))
-        if options.get(CONF_ACTIONS_ENABLED)
-        else None
+    allowed = set(options.get(CONF_ACTION_ENTITIES, []))
+    actions = ActionRunner(hass, entry, client, allowed) if options.get(CONF_ACTIONS_ENABLED) else None
+    # Changing the options reloads the entry, so a new allow-list is
+    # registered as soon as it is saved.
+    integration = await async_get_integration(hass, DOMAIN)
+    registration = Registration(
+        hass,
+        entry,
+        client,
+        connector_spec(
+            str(integration.version) if integration.version else None,
+            system_events=system_events is not None,
+            actions=actions is not None,
+            allowed=allowed,
+        ),
+        lambda: coordinator.data.roles,
     )
     entry.runtime_data = HoraeRuntime(
-        client, selection, coordinator, forwarder, topology, backfill, system_events, actions
+        client, selection, coordinator, forwarder, topology, backfill, system_events, registration, actions
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+    registration.async_start()
     forwarder.async_start()
     if system_events:
         await system_events.async_start()

@@ -9,7 +9,7 @@
         },
         "data_description": {
           "url": "The address and port of the Horae server. The port is 8750 unless you changed it.",
-          "token": "One of the tokens in HORAE_TOKENS on the server. Leave empty only if the server has authentication disabled."
+          "token": "A token for this Home Assistant. It needs the read and ingest roles; add execute to carry out actions, propose to report tests, and approve to decide on recommendations here. Leave empty only if the server has authentication disabled."
         }
       },
       "reauth_confirm": {
@@ -33,7 +33,8 @@
     "error": {
       "cannot_connect": "Horae could not be reached at that address.",
       "invalid_auth": "Horae refused the token.",
-      "invalid_url": "The URL must start with http or https."
+      "invalid_url": "The URL must start with http or https.",
+      "missing_roles": "The token lacks roles the integration needs: {missing}."
     },
     "abort": {
       "already_configured": "This Horae server is already set up.",
@@ -79,7 +80,7 @@
       },
       "actions": {
         "title": "Carrying out actions",
-        "description": "Horae can ask Home Assistant to switch things on and off, to test whether something is a cause or to remedy it. Nothing happens unless you approve the plan in its repair dialog first, and only for the entities listed here. The Horae server must also be running with actions enabled.",
+        "description": "Horae can ask Home Assistant to switch things on and off, to test whether something is a cause or to remedy it. Nothing happens unless you approve the plan in its repair dialog first, and only for the entities listed here. The Horae server must also be running with actions enabled.\n\n{roles}",
         "data": {
           "actions_enabled": "Let Home Assistant carry out plans I approve",
           "action_entities": "Entities Horae may set"
@@ -248,7 +249,7 @@
           },
           "approve": {
             "title": "Approve this plan?",
-            "description": "{details}\n\n{note}\n\nSubmitting approves the whole plan. Home Assistant will carry out each step at its time and put the device back afterwards. You can stop it at any time from this repair or with the Allow actions switch."
+            "description": "{details}\n\n{note}\n\nSubmitting approves the whole plan. Home Assistant will carry out each step at its time and put back everything it changed afterwards. You can stop it at any time from this repair or with the Allow actions switch."
           },
           "approved": {
             "title": "Approved",

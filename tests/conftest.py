@@ -127,6 +127,48 @@ def action(id_: int, kind: str, state: str, status: str = "approved", entity: st
     }  # fmt: skip
 
 
+ROLES = ("read", "ingest", "propose", "execute", "approve")
+
+
+def needed_role(method: str, parts: list[str]) -> tuple[str, ...]:
+    """As the real server: reading needs read, and every write its own role."""
+    if method == "GET":
+        return ("read",)
+    match parts:
+        case ["connectors"]:
+            return ("ingest", "execute")
+        case ["events" | "backfill" | "entities" | "relations"]:
+            return ("ingest",)
+        case ["anomalies", _, "investigate"] | ["interventions"]:
+            return ("propose",)
+        case ["actions", _, "claim" | "result"]:
+            return ("execute",)
+    return ("approve",)
+
+
+SCHEDULE = {
+    "id": 31, "rival_set_id": 0, "hypothesis_id": None, "kind": "schedule",
+    "title": "Schedule switch.heater for the next 12 hours",
+    "reason": "Keeps Hall comfort inside its bounds for 2 more hours.",
+    "plan": {
+        "world_model_id": 1, "model": "linear", "start": "2026-11-29T12:00:00+00:00", "step_seconds": 900,
+        "levers": [{"entity": "switch.heater", "on": "on", "off": "off", "lever": "physical/switchable"}],
+        "before": ["off"], "schedule": [[0], [1], [1], [0]],
+        "steps": [{"at": "2026-11-29T12:15:00+00:00", "entity": "switch.heater", "state": "on"},
+                  {"at": "2026-11-29T12:45:00+00:00", "entity": "switch.heater", "state": "off"}],
+        "predicted": {"reading:sensor.hall_temperature": {"mean": [19.0, 19.5, 20.0, 20.5],
+                                                          "low": [18.5, 19.0, 19.5, 20.0],
+                                                          "high": [19.5, 20.0, 20.5, 21.0]}},
+        "if_left": {"reading:sensor.hall_temperature": [19.0, 18.8, 18.6, 18.4]},
+    },
+    "lever": "physical/switchable", "effort": 1, "risk": None, "expected_information_bits": None,
+    "chance_decisive": None, "score": 10.5, "executable": True, "status": "open",
+    "effects": [{"objective_id": 5, "name": "Hall comfort", "kind": "slo", "status": "at_risk",
+                 "unit": "seconds outside its bounds", "horizon_seconds": 43200, "change": -7200.0}],
+    "created": "2026-11-29T11:59:00Z", "updated": "2026-11-29T11:59:00Z",
+}  # fmt: skip
+
+
 class FakeHorae:
     """Stands in for the server, state and all. Tests change its attributes to
     change its answers, and read them to see what the integration did."""
@@ -137,6 +179,13 @@ class FakeHorae:
         self.status: int | None = None  # force this status on writes
         self.token = TOKEN
         self.old = False  # an older server, without the newer endpoints
+        self.roles: set[str] = set(ROLES)
+        self.connector: dict[str, Any] | None = None  # what the integration registered
+        self.registrations = 0
+        # As the real server, claims are refused for what was not registered.
+        # Turned off to test the integration's own allow-list on its own.
+        self.check_claims = True
+        self.approvals: list[dict[str, Any] | None] = []
         self.health = copy.deepcopy(HEALTH)
         self.anomalies: list[dict[str, Any]] = []
         self.rival_sets: list[dict[str, Any]] = []
@@ -174,6 +223,8 @@ class FakeHorae:
                 return self._respond(method, url, 404)
             return AiohttpClientMockResponse(method, url, status=200, response=self.stream)
         body = json.loads(data) if data else None
+        if not self.old and not set(needed_role(method, path.strip("/").split("/"))) & self.roles:
+            return self._respond(method, url, 403, {"detail": "this token lacks the role"})
         try:
             result = self._handle(method, path, q, body)
         except KeyError:
@@ -215,6 +266,14 @@ class FakeHorae:
         if self.old:
             raise KeyError(path)
         match (method, *parts):
+            case ("GET", "whoami"):
+                return {"name": "ha", "site": "default", "roles": sorted(self.roles)}
+            case ("POST", "connectors"):
+                if body["capabilities"] and "execute" not in self.roles:
+                    return 403
+                self.connector = body
+                self.registrations += 1
+                return {"name": "ha", **body, "online": True}
             case ("GET", "objectives"):
                 return self.objectives
             case ("GET", "recommendations"):
@@ -230,8 +289,11 @@ class FakeHorae:
                 return rec
             case ("POST", "recommendations", rec_id, "approve"):
                 rec = self.recommendations[int(rec_id)]
+                self.approvals.append(body)
                 if self.health["actions"]["halted"]:
                     raise Conflict("actions are halted")
+                if rec["kind"] == "schedule" and (body or {}).get("start") != rec["plan"]["start"]:
+                    raise Conflict(f"say which plan is approved by sending its start, {rec['plan']['start']}")
                 rec["status"] = "approved"
                 self.actions.update({a["id"]: copy.deepcopy(a) for a in self.plan})
                 return {"recommendation": rec, "actions": list(self.actions.values())}
@@ -258,6 +320,8 @@ class FakeHorae:
                 return {"halted": False}
             case ("POST", "actions", action_id, "claim"):
                 found = self.actions[int(action_id)]
+                if self.check_claims and not self._registered(found["entity"]):
+                    raise Conflict(f"ha has not registered that it can do this to {found['entity']}")
                 if found["status"] != "approved":
                     raise Conflict(f"an action that is {found['status']} cannot be claimed")
                 found["status"] = "dispatched"
@@ -268,6 +332,10 @@ class FakeHorae:
                 self.results.append({"id": found["id"], **body})
                 return found
         raise KeyError(path)
+
+    def _registered(self, entity: str) -> bool:
+        caps = (self.connector or {}).get("capabilities", [])
+        return any(c["operation"] == "set_state" and entity in c["entities"] for c in caps)
 
     def _ingest(self, events, into) -> Any:
         if any(self.reject(e) for e in events):

@@ -163,19 +163,26 @@ class OpenRecommendationsSensor(CoordinatorEntity[HoraeCoordinator], SensorEntit
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         recommendations = self.coordinator.data.recommendations.values()
-        return {
-            "recommendations": [
-                {
-                    "id": r["id"],
-                    "kind": r.get("kind"),
-                    "status": r["status"],
-                    "title": r.get("title"),
-                    "executable": r.get("executable", False),
-                    "effects": describe_effects(r.get("effects")),
-                }
-                for r in list(recommendations)[:MAX_LISTED]
-            ]
+        return {"recommendations": [_listed(r) for r in list(recommendations)[:MAX_LISTED]]}
+
+
+def _listed(rec: dict[str, Any]) -> dict[str, Any]:
+    listed = {
+        "id": rec["id"],
+        "kind": rec.get("kind"),
+        "status": rec["status"],
+        "title": rec.get("title"),
+        "executable": rec.get("executable", False),
+        "effects": describe_effects(rec.get("effects")),
+    }
+    if rec.get("kind") == "schedule":
+        # Enough to chart the plan: what is predicted with it, against
+        # leaving things alone, one value per step from its start.
+        plan = rec.get("plan") or {}
+        listed["schedule"] = {
+            k: plan.get(k) for k in ("start", "step_seconds", "steps", "predicted", "if_left")
         }
+    return listed
 
 
 class ObjectiveSensor(CoordinatorEntity[HoraeCoordinator], SensorEntity):

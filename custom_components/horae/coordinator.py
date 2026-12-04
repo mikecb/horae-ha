@@ -46,6 +46,13 @@ class HoraeData:
     recommendations: dict[int, dict[str, Any]] = field(default_factory=dict)
     # Actions of approved plans that have not finished.
     actions: list[dict[str, Any]] = field(default_factory=list)
+    # The token's roles, from GET /v1/whoami. None if the server does not say,
+    # in which case every token may do everything.
+    roles: frozenset[str] | None = None
+
+    def can(self, role: str) -> bool:
+        """Whether the token holds a role, as far as is known."""
+        return self.roles is None or role in self.roles
 
     @property
     def actions_mode(self) -> str:
@@ -57,6 +64,15 @@ class HoraeData:
 
 
 IMPORTANCE = {"urgent": 1, "relevant": 2, "informational": 3}
+
+
+async def _whoami(client: HoraeClient) -> frozenset[str] | None:
+    try:
+        return frozenset((await client.whoami()).get("roles", []))
+    except HoraeRequestError as exc:
+        if exc.status in (404, 405):
+            return None  # an older Horae, where every token may do everything
+        raise
 
 
 async def _optional(request: Awaitable[list[dict[str, Any]]]) -> list[dict[str, Any]]:
@@ -110,6 +126,7 @@ class HoraeCoordinator(DataUpdateCoordinator[HoraeData]):
                 accepted,
                 approved,
                 dispatched,
+                roles,
             ) = await asyncio.gather(
                 client.health(),
                 client.open_anomalies(),
@@ -119,6 +136,7 @@ class HoraeCoordinator(DataUpdateCoordinator[HoraeData]):
                 _optional(client.recommendations("accepted")),
                 _optional(client.actions(status="approved")),
                 _optional(client.actions(status="dispatched")),
+                _whoami(client),
             )
             recommendations = {r["id"]: r for r in opened + accepted}
             actions = approved + dispatched
@@ -142,6 +160,7 @@ class HoraeCoordinator(DataUpdateCoordinator[HoraeData]):
             objectives={o["id"]: o for o in objectives},
             recommendations=recommendations,
             actions=actions,
+            roles=roles,
         )
 
     def _announce(self, anomalies: list[dict[str, Any]]) -> None:

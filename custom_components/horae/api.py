@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -30,6 +31,21 @@ class HoraeRequestError(HoraeError):
     def __init__(self, status: int, message: str) -> None:
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
+        self.detail = message
+
+
+class HoraeForbiddenError(HoraeRequestError):
+    """The token is valid but lacks the role this request needs."""
+
+
+def _refusal(status: int, text: str) -> HoraeRequestError:
+    """The error for a 4xx answer, with Horae's own explanation when it gave one."""
+    try:
+        detail = json.loads(text).get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    message = detail if isinstance(detail, str) else text[:500]
+    return (HoraeForbiddenError if status == 403 else HoraeRequestError)(status, message)
 
 
 def normalize_url(url: str) -> str:
@@ -66,12 +82,12 @@ class HoraeClient:
                 headers=self._headers,
                 timeout=timeout,
             ) as resp:
-                if resp.status in (401, 403):
+                if resp.status == 401:
                     raise HoraeAuthError("bearer token refused")
                 if resp.status >= 500 or resp.status in (408, 429):
                     raise HoraeConnectionError(f"HTTP {resp.status}")
                 if resp.status >= 400:
-                    raise HoraeRequestError(resp.status, (await resp.text())[:500])
+                    raise _refusal(resp.status, await resp.text())
                 if resp.status == 204:
                     return None
                 return await resp.json()
@@ -80,6 +96,14 @@ class HoraeClient:
 
     async def health(self) -> dict[str, Any]:
         return await self._request("GET", "/health")
+
+    async def whoami(self) -> dict[str, Any]:
+        """The token's name, site and roles."""
+        return await self._request("GET", "/whoami")
+
+    async def register(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Say what this connector is and what it can carry out. Also the heartbeat."""
+        return await self._request("POST", "/connectors", body=spec)
 
     async def post_events(self, events: list[dict[str, Any]]) -> dict[str, Any]:
         return await self._request("POST", "/events", body={"events": events}, timeout=INGEST_TIMEOUT)
@@ -140,9 +164,13 @@ class HoraeClient:
 
     # Actions
 
-    async def approve(self, rec_id: int) -> dict[str, Any]:
-        """Approve a plan. Returns the recommendation and every action it will ask for."""
-        return await self._request("POST", f"/recommendations/{rec_id}/approve")
+    async def approve(self, rec_id: int, start: str | None = None) -> dict[str, Any]:
+        """Approve a plan. Returns the recommendation and every action it will ask for.
+
+        A schedule is planned again at every step, so approving one names the
+        plan that was shown by its start."""
+        body = {"start": start} if start else None
+        return await self._request("POST", f"/recommendations/{rec_id}/approve", body=body)
 
     async def cancel(self, rec_id: int) -> dict[str, Any]:
         return await self._request("POST", f"/recommendations/{rec_id}/cancel")
@@ -184,7 +212,7 @@ class HoraeClient:
                 headers={**self._headers, "Accept": "text/event-stream"},
                 timeout=timeout,
             ) as resp:
-                if resp.status in (401, 403):
+                if resp.status == 401:
                     raise HoraeAuthError("bearer token refused")
                 if resp.status >= 500:
                     raise HoraeConnectionError(f"HTTP {resp.status}")
