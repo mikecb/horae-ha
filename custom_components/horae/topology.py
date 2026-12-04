@@ -27,23 +27,49 @@ from .selection import Selection
 
 _LOGGER = logging.getLogger(__name__)
 
-# Brick terms where one fits; otherwise the Home Assistant domain.
-KIND_BY_DOMAIN = {"climate": "Thermostat", "weather": "Weather_Station"}
-KIND_BY_DEVICE_CLASS = {
-    ("sensor", "temperature"): "Temperature_Sensor",
-    ("sensor", "humidity"): "Humidity_Sensor",
-    ("sensor", "power"): "Electric_Power_Sensor",
-    ("sensor", "energy"): "Energy_Sensor",
-    ("sensor", "carbon_dioxide"): "CO2_Sensor",
-    ("sensor", "pressure"): "Pressure_Sensor",
-    ("sensor", "illuminance"): "Illuminance_Sensor",
-    ("binary_sensor", "motion"): "Motion_Sensor",
-    ("binary_sensor", "occupancy"): "Occupancy_Sensor",
-    ("binary_sensor", "door"): "Contact_Sensor",
-    ("binary_sensor", "window"): "Contact_Sensor",
-    ("binary_sensor", "garage_door"): "Contact_Sensor",
-    ("binary_sensor", "opening"): "Contact_Sensor",
+# The entity kinds of Horae's connector contract. The kind is what makes a
+# lever apply to an entity, so it is declared rather than left to the id.
+KIND_BY_DOMAIN = {
+    "switch": "switch",
+    "fan": "switch",
+    "light": "switch",
+    "input_boolean": "switch",
+    "cover": "opening",
+    "climate": "thermostat",
+    "lock": "lock",
+    "siren": "siren",
+    "camera": "camera",
+    "sensor": "sensor",
+    "binary_sensor": "sensor",
+    "weather": "sensor",
 }
+KIND_BY_DEVICE_CLASS = {
+    ("binary_sensor", "door"): "opening",
+    ("binary_sensor", "window"): "opening",
+    ("binary_sensor", "garage_door"): "opening",
+    ("binary_sensor", "opening"): "opening",
+    ("binary_sensor", "motion"): "motion",
+    ("binary_sensor", "occupancy"): "motion",
+    ("binary_sensor", "presence"): "motion",
+    ("binary_sensor", "tamper"): "tamper",
+    ("binary_sensor", "moisture"): "leak",
+    ("event", "doorbell"): "doorbell",
+}
+
+
+def entity_kind(
+    domain: str, device_class: str | None, *, on_camera: bool = False, source_type: str | None = None
+) -> str:
+    """The contract's kind for an entity. A domain the contract has no kind
+    for keeps its own name, which Horae stores but matches no lever to."""
+    if kind := KIND_BY_DEVICE_CLASS.get((domain, device_class)):
+        return kind
+    if domain == "binary_sensor" and on_camera and device_class is None:
+        return "camera"  # a camera's own detection: person, vehicle, package, animal
+    if domain == "device_tracker":
+        return "host" if source_type == "router" else domain
+    return KIND_BY_DOMAIN.get(domain, domain)
+
 
 Triple = tuple[str, str, str]
 
@@ -92,12 +118,12 @@ def build_topology(
         if (area := area_reg.async_get_area(area_id)) is None:
             return None
         key = f"area.{area_id}"
-        entities[key] = {"id": key, "kind": "Room", "name": area.name, "source": SOURCE, "attributes": {}}
+        entities[key] = {"id": key, "kind": "area", "name": area.name, "source": SOURCE, "attributes": {}}
         return area.name
 
     def add_integration(domain: str) -> None:
         key = f"integration.{domain}"
-        entities[key] = {"id": key, "kind": "Integration", "name": domain, "source": SOURCE, "attributes": {}}
+        entities[key] = {"id": key, "kind": "integration", "name": domain, "source": SOURCE, "attributes": {}}
 
     def add_device(device: dr.DeviceEntry) -> str:
         key = f"device.{device.id}"
@@ -106,7 +132,7 @@ def build_topology(
         area_name = add_area(device.area_id) if device.area_id else None
         entities[key] = {
             "id": key,
-            "kind": "Equipment",
+            "kind": "device",
             "name": device.name_by_user or device.name,
             "source": SOURCE,
             "attributes": _clean(
@@ -126,6 +152,7 @@ def build_topology(
             relate(key, "connects_to", add_device(via))
         return key
 
+    camera_devices = {e.device_id for e in ent_reg.entities.values() if e.device_id and e.domain == "camera"}
     for entity_id in selection.entity_ids():
         entry = ent_reg.async_get(entity_id)
         state = hass.states.get(entity_id)
@@ -139,7 +166,12 @@ def build_topology(
         name = (state.name if state else None) or (entry.name or entry.original_name if entry else None)
         entities[entity_id] = {
             "id": entity_id,
-            "kind": KIND_BY_DEVICE_CLASS.get((domain, device_class)) or KIND_BY_DOMAIN.get(domain, domain),
+            "kind": entity_kind(
+                domain,
+                device_class,
+                on_camera=device is not None and device.id in camera_devices,
+                source_type=state.attributes.get("source_type") if state else None,
+            ),
             "name": name,
             "source": SOURCE,
             "attributes": _clean(

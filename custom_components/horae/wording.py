@@ -88,11 +88,51 @@ def describe_effects(effects: list[dict[str, Any]] | None) -> list[str]:
 EFFORT = {1: "trivial", 2: "small", 3: "moderate", 4: "large", 5: "a project"}
 
 
+def _at(when: str | None) -> str:
+    """A time from Horae, in local time."""
+    parsed = dt_util.parse_datetime(when or "")
+    return dt_util.as_local(parsed).strftime("%a %d %b %H:%M") if parsed else "?"
+
+
+def _mean(values: list[float] | None) -> float | None:
+    found = [v for v in values or [] if v is not None]
+    return sum(found) / len(found) if found else None
+
+
+def describe_schedule(plan: dict[str, Any]) -> list[str]:
+    """A schedule's changes, each with its time, and what the model predicts
+    with the schedule beside what it predicts if things are left alone."""
+    parts = []
+    steps = [
+        f"- {_at(step.get('at'))}: turn `{step.get('entity')}` {step.get('state')}"
+        for step in plan.get("steps") or []
+    ]
+    if steps:
+        parts.append("**The schedule:**\n" + "\n".join(steps))
+    lines = []
+    for target, band in (plan.get("predicted") or {}).items():
+        mean = _mean(band.get("mean"))
+        if mean is None:
+            continue
+        low, high = _mean(band.get("low")), _mean(band.get("high"))
+        line = f"- `{target}`: about {mean:.3g} on average"
+        if low is not None and high is not None:
+            line += f" (90% band {low:.3g} to {high:.3g})"
+        if (left := _mean((plan.get("if_left") or {}).get(target))) is not None:
+            line += f"; about {left:.3g} if left alone"
+        lines.append(line)
+    if lines:
+        parts.append("**Predicted over the plan** (a model's forecast, not a promise):\n" + "\n".join(lines))
+    return parts
+
+
 def describe_recommendation(rec: dict[str, Any]) -> str:
     """The reason, the plan and what it costs, as Markdown for a repair dialog."""
     parts = [rec.get("reason", "")]
     plan = rec.get("plan") or {}
-    if steps := plan.get("steps"):
+    if rec.get("kind") == "schedule":
+        parts.extend(describe_schedule(plan))
+    elif steps := plan.get("steps"):
         parts.append(f"**What to do:** {steps}")
     facts = []
     if (effort := rec.get("effort")) is not None:
@@ -115,8 +155,7 @@ def describe_actions(actions: list[dict[str, Any]]) -> str:
     """Every action of a plan with its time (local), as a Markdown list."""
     lines = []
     for a in sorted(actions, key=lambda a: a.get("not_before", "")):
-        when = dt_util.parse_datetime(a.get("not_before", ""))
-        at = dt_util.as_local(when).strftime("%a %d %b %H:%M") if when else "?"
+        at = _at(a.get("not_before"))
         what = f"turn `{a.get('entity')}` {(a.get('operation') or {}).get('state')}"
         if a.get("kind") in ("restore", "rollback"):
             what += " (putting it back)"

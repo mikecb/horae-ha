@@ -22,7 +22,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import selector
 from homeassistant.util import dt as dt_util
 
-from .api import HoraeError
+from .api import HoraeError, HoraeRequestError
 from .const import CONF_ACTION_ENTITIES, CONF_ACTIONS_ENABLED, DOMAIN
 from .coordinator import HoraeData
 from .wording import describe_actions, describe_recommendation
@@ -78,6 +78,8 @@ class RecommendationFlow(RepairsFlow):
         self._rec_id = rec_id
         self._plan: dict[str, Any] | None = None
         self._reported = 0
+        # The start of the schedule a person was shown, which approving names.
+        self._shown_start: str | None = None
 
     @property
     def _runtime(self) -> Any:
@@ -87,13 +89,17 @@ class RecommendationFlow(RepairsFlow):
     def _rec(self) -> dict[str, Any] | None:
         return self._runtime.coordinator.data.recommendations.get(self._rec_id)
 
-    def _entity(self, rec: dict[str, Any]) -> str | None:
-        """The entity a recommendation's hypothesis is about, if it names one."""
+    def _entities(self, rec: dict[str, Any]) -> list[str]:
+        """The entities carrying out the recommendation would set: each lever
+        of a schedule, or the one its hypothesis is about."""
+        if rec.get("kind") == "schedule":
+            return [lv["entity"] for lv in (rec.get("plan") or {}).get("levers", []) if lv.get("entity")]
         rival_set = self._runtime.coordinator.data.rival_sets.get(rec.get("rival_set_id")) or {}
         for hypothesis in rival_set.get("hypotheses", []):
             if hypothesis.get("id") == rec.get("hypothesis_id"):
-                return (hypothesis.get("condition") or {}).get("entity")
-        return None
+                entity = (hypothesis.get("condition") or {}).get("entity")
+                return [entity] if entity else []
+        return []
 
     def _can_approve(self, rec: dict[str, Any]) -> tuple[bool, str]:
         """Whether Home Assistant may be asked to carry it out, and if not, a
@@ -106,13 +112,17 @@ class RecommendationFlow(RepairsFlow):
                 "Home Assistant could carry this out for you. To allow that, turn on "
                 "carrying out actions in the integration's options."
             )
+        if not data.can("execute"):
+            return False, "The Horae token in use cannot carry out actions: it needs the execute role."
         if data.actions_halted:
             return False, "Actions are stopped. Turn *Allow actions* back on to approve this."
-        entity = self._entity(rec)
-        if entity and entity not in options.get(CONF_ACTION_ENTITIES, []):
+        allowed = options.get(CONF_ACTION_ENTITIES, [])
+        if missing := [e for e in self._entities(rec) if e not in allowed]:
+            names = ", ".join(f"`{e}`" for e in missing)
             return False, (
-                f"Home Assistant could carry this out for you, but `{entity}` is not on the "
-                "list of entities Horae may set. Add it in the integration's options to allow that."
+                f"Home Assistant could carry this out for you, but {names} "
+                f"{'is' if len(missing) == 1 else 'are'} not on the list of entities Horae may set. "
+                "Add them in the integration's options to allow that."
             )
         return True, "Home Assistant can carry this out for you if you approve it."
 
@@ -123,32 +133,40 @@ class RecommendationFlow(RepairsFlow):
         rec = self._rec
         if rec is None:
             return self.async_abort(reason="gone")
+        data = self._runtime.coordinator.data
+        # Deciding needs the approve role and reporting a test the propose
+        # role; offer only what the token can do.
+        deciding = data.can("approve")
+        cannot = (
+            ""
+            if deciding
+            else "The Horae token in use cannot decide on recommendations: that needs the approve role."
+        )
         if rec["status"] == "approved":
-            mine = [a for a in self._runtime.coordinator.data.actions if a["recommendation_id"] == rec["id"]]
-            note = "**Still to do:**\n" + describe_actions(mine)
-            return self.async_show_menu(
-                step_id="init",
-                menu_options=["cancel", "leave"],
-                description_placeholders=self._placeholders(rec, note),
-            )
+            mine = [a for a in data.actions if a["recommendation_id"] == rec["id"]]
+            note = "\n\n".join(p for p in ("**Still to do:**\n" + describe_actions(mine), cannot) if p)
+            return self._menu(rec, ["cancel"] if deciding else [], note)
         if rec["status"] == "accepted":
-            options = ["done", "leave"]
-            note = ""
-            if rec.get("kind") == "test" and rec.get("hypothesis_id") is not None:
+            options = ["done"] if deciding else []
+            notes = [cannot]
+            if rec.get("kind") == "test" and rec.get("hypothesis_id") is not None and data.can("propose"):
                 options.insert(0, "report")
-                note = (
+                notes.insert(
+                    0,
                     "Report each stretch in which you deliberately held the condition on or "
-                    f"off. Reported so far in this dialog: {self._reported}."
+                    f"off. Reported so far in this dialog: {self._reported}.",
                 )
-            return self.async_show_menu(
-                step_id="init", menu_options=options, description_placeholders=self._placeholders(rec, note)
-            )
+            return self._menu(rec, options, "\n\n".join(n for n in notes if n))
+        if not deciding:
+            return self._menu(rec, [], cannot)
         approvable, note = self._can_approve(rec)
-        options = ["accept", "reject", "leave"]
-        if approvable:
-            options.insert(0, "approve")
+        return self._menu(rec, (["approve"] if approvable else []) + ["accept", "reject"], note)
+
+    def _menu(self, rec: dict[str, Any], options: list[str], note: str) -> FlowResult:
         return self.async_show_menu(
-            step_id="init", menu_options=options, description_placeholders=self._placeholders(rec, note)
+            step_id="init",
+            menu_options=[*options, "leave"],
+            description_placeholders=self._placeholders(rec, note),
         )
 
     async def _call(self, request: Any) -> FlowResult | None:
@@ -184,17 +202,46 @@ class RecommendationFlow(RepairsFlow):
         if rec is None:
             return self.async_abort(reason="gone")
         if user_input is None:
-            entity = self._entity(rec)
-            note = f"Home Assistant will set `{entity}` as the plan requires." if entity else ""
-            return self.async_show_form(
-                step_id="approve",
-                data_schema=vol.Schema({}),
-                description_placeholders=self._placeholders(rec, note),
+            return self._show_approve(rec, "")
+        schedule = rec.get("kind") == "schedule"
+        try:
+            self._plan = await self._runtime.client.approve(
+                self._rec_id, self._shown_start if schedule else None
             )
-        if failed := await self._call(self._runtime.client.approve(self._rec_id)):
-            return failed
+        except HoraeRequestError as exc:
+            if not (schedule and exc.status == 409):
+                return self.async_abort(reason="failed", description_placeholders={"error": str(exc)})
+            # A schedule is planned again at every step. Show the plan as it
+            # is now, and ask again.
+            await self._runtime.coordinator.async_refresh()
+            if (rec := self._rec) is None or rec["status"] != "open":
+                return self.async_abort(reason="gone")
+            changed = (rec.get("plan") or {}).get("start") != self._shown_start
+            note = (
+                "**The plan changed after it was shown, so it was not approved.** This is the new "
+                "one; approve it if it suits."
+                if changed
+                else f"**Horae did not approve it:** {exc.detail}"
+            )
+            return self._show_approve(rec, note)
+        except HoraeError as exc:
+            return self.async_abort(reason="failed", description_placeholders={"error": str(exc)})
+        await self._runtime.coordinator.async_request_refresh()
         self._runtime.wake_actions()
         return await self.async_step_approved()
+
+    def _show_approve(self, rec: dict[str, Any], note: str) -> FlowResult:
+        self._shown_start = (rec.get("plan") or {}).get("start")
+        if entities := self._entities(rec):
+            names = ", ".join(f"`{e}`" for e in entities)
+            note = "\n\n".join(
+                p for p in (note, f"Home Assistant will set {names} as the plan requires.") if p
+            )
+        return self.async_show_form(
+            step_id="approve",
+            data_schema=vol.Schema({}),
+            description_placeholders=self._placeholders(rec, note),
+        )
 
     async def async_step_approved(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Show exactly what was approved: every action, with its time."""

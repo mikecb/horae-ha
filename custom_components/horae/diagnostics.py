@@ -26,6 +26,14 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             "open_anomalies": len(data.anomalies),
             "open_rival_sets": len(data.rival_sets),
             "stream_connected": runtime.coordinator.stream_connected,
+            "roles": sorted(data.roles) if data.roles is not None else None,
+        },
+        "registration": {
+            "spec": runtime.registration.spec,
+            "registered": runtime.registration.registered,
+            "last_registered": runtime.registration.last_registered,
+            "last_error": runtime.registration.last_error,
+            "limited": runtime.registration.limited,
         },
         "forwarder": {
             "buffered": forwarder.buffered,
@@ -56,5 +64,6 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             "refused": runtime.actions.refused if runtime.actions else 0,
             "failed": runtime.actions.failed if runtime.actions else 0,
             "last_error": runtime.actions.last_error if runtime.actions else None,
+            "last_claim_refused": runtime.actions.last_claim_refused if runtime.actions else None,
         },
     }

@@ -11,7 +11,14 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .api import HoraeAuthError, HoraeClient, HoraeError, normalize_url
+from .api import (
+    HoraeAuthError,
+    HoraeClient,
+    HoraeError,
+    HoraeForbiddenError,
+    HoraeRequestError,
+    normalize_url,
+)
 from .const import (
     ACTION_DOMAINS,
     CONF_ACTION_ENTITIES,
@@ -49,20 +56,39 @@ def _schema(url: str = "") -> vol.Schema:
     )
 
 
+# What the integration cannot work without: reading conclusions, sending data.
+REQUIRED_ROLES = ("read", "ingest")
+
+
 class HoraeConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
+    def __init__(self) -> None:
+        self._placeholders: dict[str, str] = {}
+
     async def _check(self, url: str, token: str | None) -> dict[str, str]:
-        """Validate the URL and token against GET /v1/health."""
+        """Validate the URL and token against GET /v1/whoami, which also says
+        the token's roles. An older Horae without it is checked with /v1/health."""
         if not url.startswith(("http://", "https://")):
             return {"base": "invalid_url"}
         client = HoraeClient(async_get_clientsession(self.hass), url, token)
         try:
-            await client.health()
+            try:
+                roles = set((await client.whoami()).get("roles", []))
+            except HoraeForbiddenError:
+                roles = set()  # a token without even the read role
+            except HoraeRequestError as exc:
+                if exc.status not in (404, 405):
+                    raise
+                await client.health()
+                return {}
         except HoraeAuthError:
             return {"base": "invalid_auth"}
         except HoraeError:
             return {"base": "cannot_connect"}
+        if missing := [r for r in REQUIRED_ROLES if r not in roles]:
+            self._placeholders = {"missing": ", ".join(missing)}
+            return {"base": "missing_roles"}
         return {}
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -81,6 +107,7 @@ class HoraeConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=self.add_suggested_values_to_schema(_schema(), user_input or {}),
             errors=errors,
+            description_placeholders=self._placeholders,
         )
 
     async def async_step_reauth(self, entry_data: Mapping[str, Any]) -> ConfigFlowResult:
@@ -96,7 +123,7 @@ class HoraeConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="reauth_confirm",
             data_schema=vol.Schema({vol.Optional(CONF_TOKEN): _TOKEN}),
-            description_placeholders={"url": entry.data[CONF_URL]},
+            description_placeholders={"url": entry.data[CONF_URL], **self._placeholders},
             errors=errors,
         )
 
@@ -120,6 +147,7 @@ class HoraeConfigFlow(ConfigFlow, domain=DOMAIN):
                 _schema(entry.data[CONF_URL]), {CONF_URL: (user_input or entry.data)[CONF_URL]}
             ),
             errors=errors,
+            description_placeholders=self._placeholders,
         )
 
     @staticmethod
@@ -232,4 +260,21 @@ class HoraeOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="actions",
             data_schema=self.add_suggested_values_to_schema(schema, self.config_entry.options),
+            description_placeholders={"roles": self._roles_note()},
         )
+
+    def _roles_note(self) -> str:
+        """What the token in use cannot do here, if anything."""
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        data = runtime.coordinator.data if runtime else None
+        if data is None:
+            return ""
+        lacking = [
+            text
+            for role, text in (
+                ("execute", "carry out actions (it needs the execute role)"),
+                ("approve", "approve plans from Home Assistant (it needs the approve role)"),
+            )
+            if not data.can(role)
+        ]
+        return f"**The token in use cannot {' or '.join(lacking)}.**" if lacking else ""

@@ -42,8 +42,9 @@ class AllowActionsSwitch(CoordinatorEntity[HoraeCoordinator], SwitchEntity):
     @property
     def available(self) -> bool:
         # With HORAE_ACTIONS=off on the server there is nothing to allow or stop.
+        # Halting and resuming need the approve role.
         data = self.coordinator.data
-        return data.reachable and data.actions_mode != "off"
+        return data.reachable and data.actions_mode != "off" and data.can("approve")
 
     @property
     def is_on(self) -> bool:

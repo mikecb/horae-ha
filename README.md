@@ -20,10 +20,29 @@ With HACS: add `https://github.com/mikecb/horae-ha` as a custom repository of ty
 Then go to **Settings → Devices & services → Add integration → Horae** and enter:
 
 - the server's base URL, for example `http://nas.local:8750`;
-- a bearer token, one of those in `HORAE_TOKENS` on the server.
+- a bearer token for this Home Assistant.
 
-Both are checked against `GET /v1/health`. If the token is later refused, Home
-Assistant asks for a new one. The URL can be changed with **Reconfigure**.
+Both are checked against `GET /v1/whoami`, which also says what the token may do.
+If the token is later refused, Home Assistant asks for a new one. The URL can be
+changed with **Reconfigure**.
+
+A token in `HORAE_TOKENS` may do everything. A token from Horae's access file
+holds only the roles it lists, and the integration offers only what those roles
+allow:
+
+| Role | Needed for |
+|---|---|
+| `read`, `ingest` | Anything at all: showing conclusions and sending data. Setup refuses a token without them. |
+| `propose` | Asking for an investigation and reporting test stretches. |
+| `execute` | Carrying out actions. |
+| `approve` | Deciding on recommendations, approving and stopping plans, the stop switch. |
+
+Give Home Assistant a token of its own, so Horae's audit log shows what it did.
+On the Horae machine, make one and paste the entry it prints into the access file:
+
+```sh
+horae token --name home-assistant --roles read,ingest,propose,execute,approve
+```
 
 Needs Home Assistant 2026.2 or later. CI tests against 2026.2 and the current release.
 
@@ -37,9 +56,28 @@ Horae's own entities are never sent back to it.
 | Data | Endpoint | Notes |
 |---|---|---|
 | State changes | `POST /v1/events` | Numeric sensor states as `value` with their unit; everything else as `state`. `unavailable` and `unknown` are sent too, since Horae uses gaps as evidence. A change that alters neither the state nor a forwarded attribute is not sent. |
-| Entities and topology | `POST /v1/entities`, `POST /v1/relations` | Each entity with its area, integration, device and, where known, MAC and IP address; plus the devices, areas and integrations it refers to. Sent at startup and whenever a registry changes. A relation that stops holding is withdrawn. |
+| Entities and topology | `POST /v1/entities`, `POST /v1/relations` | Each entity with its kind (below), area, integration, device and, where known, MAC and IP address; plus the devices, areas and integrations it refers to. Sent at startup and whenever a registry changes. A relation that stops holding is withdrawn. |
+| Registration | `POST /v1/connectors` | What this integration does, and the entities Horae may ask it to set: exactly your allow-list. Sent at startup, every five minutes, and when the options change. |
 | System events | `POST /v1/events` | Starts and stops, version changes (core, OS, add-ons, anything with an `update` entity), config entry failures, retries and reloads, and warnings and errors from the log. Can be turned off. |
 | History | `POST /v1/backfill` | See below. |
+
+Each entity is declared with a kind from Horae's connector contract, because the
+kind decides which levers apply to it:
+
+| Home Assistant | Kind |
+|---|---|
+| `switch`, `fan`, `light`, `input_boolean` | `switch` |
+| `cover`; `binary_sensor` of class door, window, opening or garage door | `opening` |
+| `binary_sensor` of class motion, occupancy or presence | `motion` |
+| `binary_sensor` of class tamper; of class moisture | `tamper`; `leak` |
+| `lock`, `siren`, `camera`; a camera's own detection sensors | `lock`, `siren`, `camera`; `camera` |
+| `event` of class doorbell | `doorbell` |
+| `device_tracker` from a network integration | `host` |
+| `climate` | `thermostat` |
+| `sensor`, `weather`, any other `binary_sensor` | `sensor` |
+
+Anything else is declared with its domain as its kind, which Horae stores but
+matches no lever to.
 
 Attributes are limited to those that carry meaning for the entity type. For
 `climate` that is current temperature, target temperature (and the high and low
@@ -94,7 +132,7 @@ stream (`GET /v1/stream`), so a change normally shows within a second or two.
 ### Recommendations (Repairs)
 
 A recommendation is Horae suggesting that a person do something: run a test, apply
-a remedy, or look for more candidate causes. Each one appears as a repair. Opening
+a remedy, follow a schedule, or look for more candidate causes. Each one appears as a repair. Opening
 it shows the reason, what to do, the effort and risk, and what it is expected to do
 to each objective, in that objective's own units. Those effects are listed, never
 added together: seconds outside a comfort band and kilowatt-hours are not the same
@@ -107,8 +145,15 @@ From there you can:
   condition on or off; when you have finished, **mark it as done**.
 - **Reject**: Horae will not suggest it again for that hypothesis.
 - **Approve**: let Home Assistant carry it out (see [Actions](#actions-optional)).
-  Offered only when that is turned on and the entity is on your list.
+  Offered only when that is turned on and every entity it sets is on your list.
 - **Decide later**: closes the dialog and changes nothing.
+
+A **schedule** is a timed plan for one or more devices, such as when to run the
+heating over the next twelve hours. Its repair lists each change with its local
+time, and what Horae's model predicts for each target with the schedule against
+leaving things alone. Horae plans it again every step, so approving names the
+plan you were shown; if it has changed in the meantime, the dialog shows the new
+one and asks again.
 
 Deliberate tests are how Horae gets from "associated with" to "causes", so report
 only stretches you chose to run as a test, at times picked without regard to the
@@ -129,7 +174,7 @@ every anomaly is informational and nothing notifies by default.
 |---|---|
 | **Objective: _name_**, one per objective | `ok`, `at_risk`, `breached` or `unknown`, with Horae's figures as attributes: for a service-level objective `error_budget_left`, for a budget `spent_of_cap` and `projected`. |
 | **Open anomalies** | How many, with counts by importance and the anomalies themselves as attributes. |
-| **Open recommendations** | How many await a decision. |
+| **Open recommendations** | How many await a decision. For a schedule, the attributes carry its start, steps, `predicted` band and `if_left` values, one per step, for a chart card. |
 | One sensor per open rival set | The leading hypothesis, with `probability`, `status`, `established`, `relationship`, `summary`, `rivals`, `latest_evidence` and `notes`. Removed when the set closes. |
 | **Allow actions** (switch) | The stop control; only present when actions are turned on. |
 | **Reachable**, **Buffered events**, **Dropped events**, **Back-fill progress** | Diagnostics. Reachable carries the server's version and the status of its LLM, forecast server and actions. |
@@ -161,8 +206,11 @@ and the integration decides whether to carry each one out. Three things must all
 be true before anything is switched:
 
 1. The Horae server runs with `HORAE_ACTIONS=approve`.
-2. **Configure → Carrying out actions** is on, and the entity is on the list of
-   entities Horae may set. Nothing is on that list by default.
+2. **Configure → Carrying out actions** is on, the entity is on the list of
+   entities Horae may set, and the token has the `execute` role. Nothing is on
+   that list by default. The integration registers the list with Horae, which
+   marks a recommendation as something Home Assistant can carry out, and lets it
+   claim an action, only for an entity on it.
 3. You approved that plan in its repair. The dialog shows the whole plan first and
    sends nothing to Horae until you confirm; it then lists every action with its
    time. There is deliberately no action that approves a plan, so an automation
@@ -170,9 +218,10 @@ be true before anything is switched:
 
 The integration then checks Horae every 30 seconds, and at once when the stream
 says an action is due. The only thing it will do is turn a `switch`, `fan`, `light`
-or `input_boolean` on or off. Any other request, or one for an entity not on your
-list, is refused and reported to Horae, which ends the plan and puts back anything
-it had changed. Each action carried out, refused or failed fires `horae_action`.
+or `input_boolean` on or off. An action for an entity it has not registered is
+left for another client. Any other request it is handed, or one the list no longer
+allows, is refused and reported to Horae, which ends the plan and puts back
+anything it had changed. Each action carried out, refused or failed fires `horae_action`.
 
 To stop:
 
@@ -181,9 +230,6 @@ To stop:
 - **Everything**: turn off **Allow actions**. Horae abandons every plan, asks for
   changed devices to be put back, and accepts no new approvals until you turn it
   on again.
-
-Give the integration its own token, written `ha:<token>` in `HORAE_TOKENS`, so
-Horae's audit log shows which actions it took.
 
 ### Events and actions for automations
 
@@ -244,7 +290,8 @@ a tag that does not match. HACS offers users the latest release.
 | `selection.py` | Which entities are forwarded. |
 | `events.py` | Turns states and system happenings into Horae events. |
 | `forwarder.py` | Batching, buffering and retry in front of `POST /v1/events`. |
-| `topology.py` | Entities and relations. |
+| `topology.py` | Entities, their kinds, and relations. |
+| `connector.py` | Registering with Horae, and the heartbeat. |
 | `system_events.py` | Home Assistant's own health. |
 | `backfill.py` | Resumable history back-fill. |
 | `coordinator.py` | Polling, the stream, events and notifications. |

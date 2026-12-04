@@ -17,7 +17,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, callback, split_entity_id
 
-from .api import HoraeAuthError, HoraeClient, HoraeConnectionError, HoraeRequestError
+from .api import (
+    HoraeAuthError,
+    HoraeClient,
+    HoraeConnectionError,
+    HoraeForbiddenError,
+    HoraeRequestError,
+)
 from .const import ACTION_DOMAINS, ACTION_POLL_INTERVAL, EVENT_ACTION
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,6 +46,7 @@ class ActionRunner:
         self.refused = 0
         self.failed = 0
         self.last_error: str | None = None
+        self.last_claim_refused: str | None = None
         # Called after actions have been handled, so what is shown can catch up.
         self.on_handled: Callable[[], Awaitable[None]] | None = None
 
@@ -101,8 +108,13 @@ class ActionRunner:
         action_id = action["id"]
         try:
             await self._client.claim(action_id)
-        except HoraeRequestError:
-            return  # another client took it, or it is no longer due
+        except HoraeForbiddenError:
+            raise  # the token lacks the execute role; nothing can be claimed
+        except HoraeRequestError as exc:
+            # Usually another client took it or it is no longer due. Horae also
+            # refuses a claim for something this connector has not registered.
+            self.last_claim_refused = f"action {action_id}: {exc.detail}"
+            return
 
         previous: str | None = None
         outcome, note = "refused", self.check(action)
