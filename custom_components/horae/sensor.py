@@ -16,7 +16,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .coordinator import HoraeCoordinator
 from .entity import device_info
-from .wording import describe_effects, established, relationship, summarize
+from .wording import describe_effects, established, number, relationship, summarize
 
 MAX_LISTED = 20
 
@@ -175,6 +175,11 @@ def _listed(rec: dict[str, Any]) -> dict[str, Any]:
         "executable": rec.get("executable", False),
         "effects": describe_effects(rec.get("effects")),
     }
+    if decider := rec.get("decider"):
+        # The model's view; it orders nothing unless ranking is true.
+        listed["decider"] = {
+            k: decider.get(k) for k in ("model", "probability", "wait", "its_choice", "ranking")
+        }
     if rec.get("kind") == "schedule":
         # Enough to chart the plan: what is predicted with it, against
         # leaving things alone, one value per step from its start.
@@ -239,9 +244,11 @@ class ObjectiveSensor(CoordinatorEntity[HoraeCoordinator], SensorEntity):
         # The headline number for each kind, in the objective's own units.
         if objective.get("kind") == "slo" and (share := status.get("remaining_share")) is not None:
             attributes["error_budget_left"] = f"{max(share, 0):.0%}"
-        if objective.get("kind") == "budget" and "spent" in status:
+        if objective.get("kind") == "budget" and isinstance(status.get("spent"), int | float):
             unit = f" {objective['unit']}" if objective.get("unit") else ""
-            attributes["spent_of_cap"] = f"{status['spent']:.4g} of {status.get('cap'):.4g}{unit}"
+            cap = status.get("cap")
+            of_cap = f" of {number(cap, 4)}" if isinstance(cap, int | float) else ""
+            attributes["spent_of_cap"] = f"{number(status['spent'], 4)}{of_cap}{unit}"
         return attributes
 
 

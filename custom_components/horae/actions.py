@@ -16,6 +16,7 @@ from typing import Any
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant, callback, split_entity_id
+from homeassistant.helpers.storage import Store
 
 from .api import (
     HoraeAuthError,
@@ -30,6 +31,9 @@ _LOGGER = logging.getLogger(__name__)
 
 SERVICES = {"on": "turn_on", "off": "turn_off"}
 
+# action id, outcome, previous state, note
+Result = tuple[int, str, str | None, str | None]
+
 
 class ActionRunner:
     def __init__(
@@ -41,7 +45,10 @@ class ActionRunner:
         self._allowed = allowed
         self._wake = asyncio.Event()
         # Results Horae has not been told yet, because it could not be reached.
-        self._unreported: list[tuple[int, str, str | None, str | None]] = []
+        # Kept on disk: the device has already changed, and a restart must not
+        # leave Horae to time the action out and count it as failed.
+        self._unreported: list[Result] = []
+        self._store: Store[list[list[Any]]] = Store(hass, 1, f"horae.{entry.entry_id}.actions")
         self.carried_out = 0
         self.refused = 0
         self.failed = 0
@@ -49,6 +56,16 @@ class ActionRunner:
         self.last_claim_refused: str | None = None
         # Called after actions have been handled, so what is shown can catch up.
         self.on_handled: Callable[[], Awaitable[None]] | None = None
+
+    async def async_load(self) -> None:
+        """Pick up results that could not be reported before a restart."""
+        stored = await self._store.async_load() or []
+        self._unreported = [tuple(r) for r in stored]  # type: ignore[misc]
+        if self._unreported:
+            _LOGGER.info("%d action results from before the restart will be reported to Horae", len(stored))
+
+    async def _save(self) -> None:
+        await self._store.async_save([list(r) for r in self._unreported])
 
     @callback
     def async_start(self) -> None:
@@ -61,6 +78,9 @@ class ActionRunner:
 
     async def _loop(self) -> None:
         while True:
+            # Cleared before the pass, not after: a wake-up that arrives while
+            # it runs must lead to another pass, not be thrown away.
+            self._wake.clear()
             try:
                 await self.async_run()
                 self.last_error = None
@@ -69,7 +89,6 @@ class ActionRunner:
                 self._entry.async_start_reauth(self._hass)
             except (HoraeConnectionError, HoraeRequestError) as exc:
                 self.last_error = str(exc)
-            self._wake.clear()
             try:
                 async with asyncio.timeout(ACTION_POLL_INTERVAL):
                     await self._wake.wait()
@@ -159,11 +178,12 @@ class ActionRunner:
         )
         # The device may already have changed, so the result must reach Horae
         # even if this attempt to send it fails.
-        result = (action_id, outcome, previous, note)
+        result: Result = (action_id, outcome, previous, note)
         self._unreported.append(result)
+        await self._save()
         await self._report(result)
 
-    async def _report(self, result: tuple[int, str, str | None, str | None]) -> None:
+    async def _report(self, result: Result) -> None:
         """Tell Horae a result. It stays queued if Horae cannot be reached, and
         is dropped if Horae no longer wants it (the plan was cancelled meanwhile)."""
         try:
@@ -171,3 +191,4 @@ class ActionRunner:
         except HoraeRequestError as exc:
             _LOGGER.warning("Horae did not accept the result of action %s: %s", result[0], exc)
         self._unreported.remove(result)
+        await self._save()

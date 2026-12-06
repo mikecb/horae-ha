@@ -8,6 +8,7 @@ as established.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from homeassistant.util import dt as dt_util
@@ -50,13 +51,26 @@ def summarize(hypothesis: dict[str, Any], effect_title: str) -> str:
     return f'{standing}: "{title}" {verb} "{effect_title}"{chance}.'
 
 
+def number(value: float, digits: int = 3) -> str:
+    """A number to a few significant figures, never in scientific notation:
+    5400 rather than 5.4e+03."""
+    if not math.isfinite(value):
+        return str(value)
+    if value == 0:
+        return "0"
+    rounded = float(f"{value:.{digits}g}")
+    decimals = max(digits - 1 - math.floor(math.log10(abs(rounded))), 0)
+    text = f"{rounded:.{decimals}f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 def describe_anomaly(anomaly: dict[str, Any]) -> str:
     """One sentence for a notification."""
     subject = anomaly.get("entity") or anomaly.get("series", "A series")
     text = f"{subject} is {anomaly.get('direction', 'away')} against its forecast"
     observed, expected = anomaly.get("peak_observed"), anomaly.get("peak_expected")
     if observed is not None and expected is not None:
-        text += f": {observed:g} where about {expected:g} was expected"
+        text += f": {number(observed, 4)} where about {number(expected, 4)} was expected"
     importance = anomaly.get("importance")
     if importance == "urgent":
         text += ". It touches an objective that is at risk or breached"
@@ -66,11 +80,23 @@ def describe_anomaly(anomaly: dict[str, Any]) -> str:
 
 
 def _duration(seconds: float) -> str:
-    for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60)):
-        if seconds >= size:
-            n = seconds / size
-            return f"{n:g} {unit}{'' if n == 1 else 's'}"
-    return f"{seconds:g} seconds"
+    """A length of time in the largest unit that fits: 1.5 hours, 7 days."""
+    magnitude = abs(seconds)
+    for unit, size in (("day", 86400), ("hour", 3600), ("minute", 60), ("second", 1)):
+        if magnitude >= size or unit == "second":
+            n = number(magnitude / size)
+            return f"{'-' if seconds < 0 else ''}{n} {unit}{'' if n == '1' else 's'}"
+    raise AssertionError  # the loop always returns
+
+
+def _amount(change: float, unit: str) -> str:
+    """A change in an objective's own units, signed. A unit counted in seconds,
+    such as seconds outside its bounds, is shown as a duration."""
+    if unit == "seconds" or unit.startswith("seconds "):
+        text = f"{_duration(change)}{unit.removeprefix('seconds')}"
+    else:
+        text = f"{number(change)} {unit}".strip()
+    return text if text.startswith("-") or change == 0 else f"+{text}"
 
 
 def describe_effects(effects: list[dict[str, Any]] | None) -> list[str]:
@@ -79,7 +105,7 @@ def describe_effects(effects: list[dict[str, Any]] | None) -> list[str]:
     lines = []
     for e in effects or []:
         change = e.get("change")
-        amount = f"{change:+.3g} {e.get('unit', '')}".strip() if change is not None else "unknown"
+        amount = _amount(change, e.get("unit") or "") if change is not None else "unknown"
         over = f" over {_duration(e['horizon_seconds'])}" if e.get("horizon_seconds") else ""
         lines.append(f"{e.get('name', 'Objective')} ({e.get('status', 'unknown')}): {amount}{over}")
     return lines
@@ -115,11 +141,11 @@ def describe_schedule(plan: dict[str, Any]) -> list[str]:
         if mean is None:
             continue
         low, high = _mean(band.get("low")), _mean(band.get("high"))
-        line = f"- `{target}`: about {mean:.3g} on average"
+        line = f"- `{target}`: about {number(mean)} on average"
         if low is not None and high is not None:
-            line += f" (90% band {low:.3g} to {high:.3g})"
+            line += f" (90% band {number(low)} to {number(high)})"
         if (left := _mean((plan.get("if_left") or {}).get(target))) is not None:
-            line += f"; about {left:.3g} if left alone"
+            line += f"; about {number(left)} if left alone"
         lines.append(line)
     if lines:
         parts.append("**Predicted over the plan** (a model's forecast, not a promise):\n" + "\n".join(lines))
@@ -143,12 +169,33 @@ def describe_recommendation(rec: dict[str, Any]) -> str:
         facts.append(f"Chance the test settles it: {chance:.0%}")
     if facts:
         parts.append("\n".join(f"- {f}" for f in facts))
+    if decider := describe_decider(rec.get("decider")):
+        parts.append(decider)
     if effects := describe_effects(rec.get("effects")):
         parts.append(
             "**Expected effect on each objective** (each in its own units; they cannot be added "
             "together):\n" + "\n".join(f"- {line}" for line in effects)
         )
     return "\n\n".join(p for p in parts if p)
+
+
+def describe_decider(decider: dict[str, Any] | None) -> str | None:
+    """The learned decision model's view of a recommendation. Unless Horae is
+    letting it rank, it is advice beside the rules' order, not Horae's choice."""
+    if not decider or decider.get("probability") is None:
+        return None
+    model = f" ({decider['model']})" if decider.get("model") else ""
+    text = (
+        f"**The decision model's view**{model}: a {decider['probability']:.0%} chance this is the "
+        "one to take next"
+    )
+    if decider.get("its_choice"):
+        text += ", its first choice"
+    if decider.get("wait") is not None:
+        text += f"; {decider['wait']:.0%} that waiting is better"
+    if decider.get("ranking"):
+        return f"{text}. Horae orders recommendations by it, within the same question and urgency."
+    return f"{text}. This is the model's view, not Horae's choice: the order shown is Horae's own."
 
 
 def describe_actions(actions: list[dict[str, Any]]) -> str:
