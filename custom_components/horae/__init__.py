@@ -235,6 +235,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HoraeConfigEntry) -> boo
     # for the entities they listed.
     allowed = set(options.get(CONF_ACTION_ENTITIES, []))
     actions = ActionRunner(hass, entry, client, allowed) if options.get(CONF_ACTIONS_ENABLED) else None
+    if actions:
+        await actions.async_load()
     # Changing the options reloads the entry, so a new allow-list is
     # registered as soon as it is saved.
     integration = await async_get_integration(hass, DOMAIN)
@@ -313,5 +315,5 @@ async def async_remove_entry(hass: HomeAssistant, entry: HoraeConfigEntry) -> No
     """Delete what was stored for the entry."""
     from homeassistant.helpers.storage import Store
 
-    for name in ("topology", "versions", "backfill"):
+    for name in ("topology", "versions", "backfill", "actions"):
         await Store(hass, 1, f"horae.{entry.entry_id}.{name}").async_remove()

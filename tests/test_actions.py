@@ -1,12 +1,13 @@
 """Carrying out what Horae asks for, and refusing what it may not."""
 
 import copy
+from unittest.mock import patch
 
 from pytest_homeassistant_custom_component.common import async_capture_events, async_mock_service
 
 from custom_components.horae.const import CONF_ACTION_ENTITIES, CONF_ACTIONS_ENABLED, CONF_SYSTEM_EVENTS
 
-from .conftest import RECOMMENDATION, action, setup, wait_for
+from .conftest import RECOMMENDATION, VERSION, action, setup, wait_for
 
 ACTING = {CONF_SYSTEM_EVENTS: False, CONF_ACTIONS_ENABLED: True, CONF_ACTION_ENTITIES: ["fan.attic"]}
 SWITCH = "switch.horae_horae_test_8750_allow_actions"
@@ -49,7 +50,7 @@ async def test_only_the_allow_list_is_registered_and_the_rest_is_left_alone(hass
     await wait_for(lambda: horae.connector is not None)
     assert horae.connector == {
         "system": "home_assistant",
-        "version": "0.3.0",
+        "version": VERSION,
         "parts": ["events", "topology", "actions"],
         # Only what Home Assistant can switch on and off, whatever is listed.
         "capabilities": [{"operation": "set_state", "entities": ["fan.attic"]}],
@@ -173,3 +174,51 @@ async def test_action_due_on_the_stream_runs_the_loop_at_once(hass, horae, entry
     entry.runtime_data.coordinator.on_action_due = runner.async_wake
     entry.runtime_data.coordinator.start_stream()
     await wait_for(lambda: woken)
+
+
+async def test_a_wake_up_during_a_pass_is_not_lost(hass, horae, entry):
+    """An action falling due while another is being carried out is picked up
+    at once, not after the next poll (issue #5)."""
+    await acting(hass, horae, entry)
+    horae.actions = {31: action(31, "test", "on")}
+
+    def turned_on(call):
+        # While the first pass is busy, Horae announces another due action.
+        if 32 not in horae.actions:
+            horae.actions[32] = action(32, "restore", "off")
+            entry.runtime_data.actions.async_wake()
+
+    hass.services.async_register("fan", "turn_on", turned_on)
+    hass.services.async_register("fan", "turn_off", lambda call: None)
+    with patch("custom_components.horae.actions.ACTION_POLL_INTERVAL", 3600):
+        await setup(hass, entry)
+        await wait_for(lambda: len(horae.results) == 2, timeout=2)
+    assert [r["id"] for r in horae.results] == [31, 32]
+
+
+async def test_a_result_survives_a_restart_while_horae_is_unreachable(hass, horae, entry, hass_storage):
+    """The device has changed, so the result must still reach Horae after a
+    restart, and the action must not be carried out again (issue #6)."""
+    await acting(hass, horae, entry)
+    horae.actions = {31: action(31, "test", "on")}
+    calls = []
+
+    def fan_turned_on_then_horae_went_away(call):
+        calls.append(call)
+        horae.down = True
+
+    hass.services.async_register("fan", "turn_on", fan_turned_on_then_horae_went_away)
+    await setup(hass, entry)
+    runner = entry.runtime_data.actions
+    await wait_for(lambda: runner.last_error is not None)
+    assert hass_storage[f"horae.{entry.entry_id}.actions"]["data"] == [[31, "succeeded", "off", None]]
+
+    # Home Assistant restarts while Horae is still away.
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    horae.down = False
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await wait_for(lambda: horae.results)
+    assert horae.results == [{"id": 31, "outcome": "succeeded", "previous_state": "off", "note": None}]
+    assert len(calls) == 1  # reported, not done again
+    await wait_for(lambda: hass_storage[f"horae.{entry.entry_id}.actions"]["data"] == [])

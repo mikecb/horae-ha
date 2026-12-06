@@ -62,8 +62,14 @@ class Backfill:
         """Percent of the requested period that has been sent."""
         if not self.job:
             return None
-        start, end, cursor = (dt_util.parse_datetime(self.job[k]) for k in ("start", "end", "cursor"))
-        return round(100 * (cursor - start) / (end - start), 1)
+        start, end, cursor = (
+            dt_util.parse_datetime(self.job.get(k) or "") for k in ("start", "end", "cursor")
+        )
+        if start is None or end is None or cursor is None:
+            return None
+        if end <= start:
+            return 100.0  # nothing to send
+        return round(min(max(100 * (cursor - start) / (end - start), 0.0), 100.0), 1)
 
     async def async_load(self) -> None:
         self.job = await self._store.async_load()

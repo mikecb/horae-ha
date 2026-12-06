@@ -15,7 +15,7 @@ from custom_components.horae.const import (
     DOMAIN,
 )
 
-from .conftest import RECOMMENDATION, SCHEDULE, TOKEN, URL, action, setup, wait_for
+from .conftest import RECOMMENDATION, SCHEDULE, TOKEN, URL, VERSION, action, setup, wait_for
 from .test_deciding import open_dialog, rival_set_about_the_fan
 
 QUIET = {CONF_SYSTEM_EVENTS: False}
@@ -42,7 +42,7 @@ async def test_registers_what_it_does_and_keeps_it_up(hass, horae, entry):
         await wait_for(lambda: horae.registrations >= 3)
     assert horae.connector == {
         "system": "home_assistant",
-        "version": "0.3.0",
+        "version": VERSION,
         "parts": ["events", "topology", "changes"],
         "capabilities": [],
     }
@@ -150,7 +150,7 @@ async def test_a_schedule_is_shown_step_by_step_and_on_the_sensor(hass, horae, e
         "`reading:sensor.hall_temperature`: about 19.8 on average (90% band 19.2 to 20.2); "
         "about 18.7 if left alone"
     ) in details
-    assert "Hall comfort (at_risk): -7.2e+03 seconds outside its bounds over 12 hours" in details
+    assert "Hall comfort (at_risk): -2 hours outside its bounds over 12 hours" in details
 
     listed = hass.states.get("sensor.horae_horae_test_8750_open_recommendations").attributes
     schedule = listed["recommendations"][0]["schedule"]

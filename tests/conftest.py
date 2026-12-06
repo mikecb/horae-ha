@@ -7,6 +7,7 @@ import copy
 import json
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -20,6 +21,9 @@ from pytest_homeassistant_custom_component.test_util.aiohttp import (
 from custom_components.horae.const import CONF_TOKEN, CONF_URL, DOMAIN
 
 URL = "http://horae.test:8750"
+VERSION = json.loads(
+    (Path(__file__).parent.parent / "custom_components" / "horae" / "manifest.json").read_text()
+)["version"]
 TOKEN = "s3cret"
 
 HEALTH = {

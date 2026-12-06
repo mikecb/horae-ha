@@ -136,7 +136,13 @@ a remedy, follow a schedule, or look for more candidate causes. Each one appears
 it shows the reason, what to do, the effort and risk, and what it is expected to do
 to each objective, in that objective's own units. Those effects are listed, never
 added together: seconds outside a comfort band and kilowatt-hours are not the same
-thing.
+thing. An effect counted in seconds is shown as a duration, such as *+1.5 hours
+outside its bounds*.
+
+When Horae runs a learned decision model, the repair also shows that model's view:
+the chance it gives this recommendation of being the one to take next. Unless Horae
+has let the model rank recommendations, that is advice beside Horae's own order,
+and the dialog says so.
 
 From there you can:
 
@@ -174,7 +180,7 @@ every anomaly is informational and nothing notifies by default.
 |---|---|
 | **Objective: _name_**, one per objective | `ok`, `at_risk`, `breached` or `unknown`, with Horae's figures as attributes: for a service-level objective `error_budget_left`, for a budget `spent_of_cap` and `projected`. |
 | **Open anomalies** | How many, with counts by importance and the anomalies themselves as attributes. |
-| **Open recommendations** | How many await a decision. For a schedule, the attributes carry its start, steps, `predicted` band and `if_left` values, one per step, for a chart card. |
+| **Open recommendations** | How many await a decision. Each carries the decision model's view as `decider`, when Horae gives one. For a schedule, the attributes carry its start, steps, `predicted` band and `if_left` values, one per step, for a chart card. |
 | One sensor per open rival set | The leading hypothesis, with `probability`, `status`, `established`, `relationship`, `summary`, `rivals`, `latest_evidence` and `notes`. Removed when the set closes. |
 | **Allow actions** (switch) | The stop control; only present when actions are turned on. |
 | **Reachable**, **Buffered events**, **Dropped events**, **Back-fill progress** | Diagnostics. Reachable carries the server's version and the status of its LLM, forecast server and actions. |
@@ -222,6 +228,8 @@ or `input_boolean` on or off. An action for an entity it has not registered is
 left for another client. Any other request it is handed, or one the list no longer
 allows, is refused and reported to Horae, which ends the plan and puts back
 anything it had changed. Each action carried out, refused or failed fires `horae_action`.
+A result that cannot reach Horae is kept, on disk, and sent when Horae is back,
+even after a restart; the action is not carried out twice.
 
 To stop:
 

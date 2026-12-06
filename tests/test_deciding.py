@@ -113,7 +113,7 @@ async def test_recommendation_becomes_a_repair_and_an_event(hass, horae, entry):
     state = hass.states.get("sensor.horae_horae_test_8750_open_recommendations")
     assert state.state == "1"
     assert state.attributes["recommendations"][0]["effects"] == [
-        "Hall comfort (ok): +5.4e+03 seconds outside its bounds over 7 days"
+        "Hall comfort (ok): +1.5 hours outside its bounds over 7 days"
     ]
 
     # Withdrawn by Horae: the repair goes.
@@ -139,7 +139,7 @@ async def test_dialog_shows_the_whole_recommendation(hass, horae, entry):
         "Risk: low",
         "Chance the test settles it: 80%",
         "they cannot be added together",
-        "- Hall comfort (ok): +5.4e+03 seconds outside its bounds over 7 days",
+        "- Hall comfort (ok): +1.5 hours outside its bounds over 7 days",
     ):
         assert expected in details
     assert "turn on carrying out actions" in result["description_placeholders"]["note"]
@@ -298,3 +298,17 @@ async def test_stream_events_refresh_at_once(hass, horae, entry):
     )
     entry.runtime_data.coordinator.start_stream()
     await wait_for(lambda: hass.states.get("sensor.horae_horae_test_8750_open_anomalies").state == "1")
+
+
+async def test_the_decision_models_view_is_shown_with_the_recommendation(hass, horae, entry):
+    decider = {"model": "clef", "probability": 0.62, "wait": 0.1, "its_choice": True, "ranking": False}
+    horae.recommendations = {21: {**copy.deepcopy(RECOMMENDATION), "decider": decider}}
+    hass.config_entries.async_update_entry(entry, options=QUIET)
+    await setup(hass, entry)
+
+    _, result = await open_dialog(hass, entry)
+    details = result["description_placeholders"]["details"]
+    assert "a 62% chance this is the one to take next" in details
+    assert "not Horae's choice" in details
+    listed = hass.states.get("sensor.horae_horae_test_8750_open_recommendations").attributes
+    assert listed["recommendations"][0]["decider"] == decider
