@@ -33,7 +33,7 @@ allow:
 | Role | Needed for |
 |---|---|
 | `read`, `ingest` | Anything at all: showing conclusions and sending data. Setup refuses a token without them. |
-| `propose` | Asking for an investigation and reporting test stretches. |
+| `propose` | Asking for an investigation, proposing causes and reporting test stretches. |
 | `execute` | Carrying out actions. |
 | `approve` | Deciding on recommendations, approving and stopping plans, the stop switch. |
 
@@ -153,6 +153,22 @@ From there you can:
 - **Approve**: let Home Assistant carry it out (see [Actions](#actions-optional)).
   Offered only when that is turned on and every entity it sets is on your list.
 - **Decide later**: closes the dialog and changes nothing.
+- **Propose a cause**: where Horae asks you to look for other causes. You can offer:
+  - **the time of year, the day or daylight**: months, days of the week, days
+    longer or shorter than so many hours, or the sun up or down. This covers causes
+    outside the house, such as the birds singing more in spring. Day length and the
+    sun are offered once Horae knows where the site is (`HORAE_LATITUDE`,
+    `HORAE_LONGITUDE`).
+  - **something in Home Assistant**: an entity in a state.
+  - **a reading**: any series Horae receives, above or below a level.
+  - **an idea in words**: Horae keeps your words with the question. If it has a
+    language model, Horae writes them down as hypotheses in your name.
+
+  Horae tests each cause against history like any other. A season is judged only
+  after it has come round enough times. Until then Horae shows how strongly it goes
+  with the effect but does not call it supported, because one spring looks like any
+  slow change that happened over the same weeks. Needs the `propose` role, and a
+  Horae recent enough to have calendar conditions and suggestions.
 
 A **schedule** is a timed plan for one or more devices, such as when to run the
 heating over the next twelve hours. Its repair lists each change with its local

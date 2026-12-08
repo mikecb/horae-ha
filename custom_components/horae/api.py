@@ -142,6 +142,17 @@ class HoraeClient:
     async def investigate(self, anomaly_id: int) -> dict[str, Any]:
         return await self._request("POST", f"/anomalies/{anomaly_id}/investigate")
 
+    async def series(self) -> list[dict[str, Any]]:
+        return await self._request("GET", "/series")
+
+    async def add_hypothesis(self, set_id: int, hypothesis: dict[str, Any]) -> dict[str, Any]:
+        """Offer a hypothesis to a rival set. Horae tests it at once."""
+        return await self._request("POST", f"/rival-sets/{set_id}/hypotheses", body=hypothesis)
+
+    async def suggest(self, set_id: int, text: str) -> dict[str, Any]:
+        """Offer an idea in words, for Horae to write down as hypotheses."""
+        return await self._request("POST", f"/rival-sets/{set_id}/suggestions", body={"text": text})
+
     # Objectives and recommendations
 
     async def objectives(self) -> list[dict[str, Any]]:
