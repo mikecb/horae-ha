@@ -1,8 +1,11 @@
 """Loads recorder history into Horae through POST /v1/backfill.
 
 Older history comes from long-term statistics, the rest from full-resolution
-states. Progress is saved after every window, so a back-fill resumes where it
-stopped after a restart. Resuming may resend a window; Horae skips repeats.
+states. A measurement's hourly mean, minimum and maximum go to POST
+/v1/summaries, which Horae keeps for years in its hourly and daily tiers; a
+meter's hourly reading goes as an event. Progress is saved after every window,
+so a back-fill resumes where it stopped after a restart. Resuming may resend a
+window; Horae skips repeated events and replaces repeated summaries.
 """
 
 from __future__ import annotations
@@ -45,8 +48,10 @@ class Backfill:
         self._store: Store[dict[str, Any]] = Store(hass, 1, f"horae.{entry.entry_id}.backfill")
         self._task: asyncio.Task[None] | None = None
         self._listeners: list[Callable[[], None]] = []
-        # {"start", "end", "split", "cursor", "status", "sent", "stored", "error"}
+        # {"start", "end", "split", "cursor", "status", "sent", "stored", "summaries", "error"}
         self.job: dict[str, Any] | None = None
+        # Whether Horae takes summaries. An older server gets them as events.
+        self._summaries = True
 
     @callback
     def async_add_listener(self, listener: Callable[[], None]) -> Callable[[], None]:
@@ -105,6 +110,7 @@ class Backfill:
             "status": "running",
             "sent": 0,
             "stored": 0,
+            "summaries": 0,
             "error": None,
         }
         self._spawn()
@@ -148,9 +154,14 @@ class Backfill:
                 if cursor < split:
                     upto = min(cursor + timedelta(days=BACKFILL_STATISTICS_WINDOW_DAYS), split)
                     resolution = "statistics"
-                    events = await recorder.async_add_executor_job(
+                    summaries, events = await recorder.async_add_executor_job(
                         _read_statistics, self._hass, cursor, upto, entity_ids
                     )
+                    for i in range(0, len(summaries), BACKFILL_CHUNK):
+                        chunk = summaries[i : i + BACKFILL_CHUNK]
+                        if not (self._summaries and await self._post_summaries(chunk)):
+                            events.extend(_as_events(chunk))
+                    events.sort(key=lambda e: e["time"])
                 else:
                     upto = min(cursor + timedelta(hours=BACKFILL_WINDOW_HOURS), end)
                     resolution = "state"
@@ -180,6 +191,30 @@ class Backfill:
             job["status"], job["error"] = "failed", f"{type(exc).__name__}: {exc}"
             _LOGGER.exception("Back-fill to Horae failed")
         self._checkpoint()
+
+    async def _post_summaries(self, summaries: list[dict[str, Any]]) -> bool:
+        """Send one chunk of summaries, waiting out an outage. False if the
+        server is too old to take them, so they go as events instead."""
+        backoff = BACKOFF_MIN
+        while True:
+            try:
+                result = await self._client.post_summaries(
+                    [{k: v for k, v in s.items() if k != "unit"} for s in summaries]
+                )
+            except HoraeConnectionError as exc:
+                self.job["error"] = str(exc)
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, BACKOFF_MAX)
+            except HoraeRequestError as exc:
+                if exc.status not in (404, 405):
+                    raise
+                _LOGGER.info("Horae takes no summaries yet; sending statistics as events")
+                self._summaries = False
+                return False
+            else:
+                self.job["error"] = None
+                self.job["summaries"] = self.job.get("summaries", 0) + result.get("stored", 0)
+                return True
 
     async def _post(self, events: list[dict[str, Any]], resolution: str) -> dict[str, Any]:
         """Send one chunk, waiting out an outage for as long as it lasts."""
@@ -222,24 +257,40 @@ def _read_states(
 
 def _read_statistics(
     hass: HomeAssistant, start: datetime, end: datetime, entity_ids: list[str]
-) -> list[dict[str, Any]]:
-    """Hourly long-term statistics in [start, end), oldest first."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Hourly long-term statistics in [start, end): summaries of measurements,
+    and events for meters, each oldest first."""
     from homeassistant.components.recorder import statistics
 
     rows_by_id = statistics.statistics_during_period(
-        hass, start, end, set(entity_ids), "hour", None, {"mean", "state"}
+        hass, start, end, set(entity_ids), "hour", None, {"mean", "min", "max", "state"}
     )
     if not rows_by_id:
-        return []
+        return [], []
     units = {
         statistic_id: meta.get("unit_of_measurement")
         for statistic_id, (_, meta) in statistics.get_metadata(hass, statistic_ids=set(rows_by_id)).items()
     }
+    summaries: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
     for statistic_id, rows in rows_by_id.items():
         for row in rows:
-            # Measurements have an hourly mean; meters have the reading at the hour's end.
-            which = "mean" if row.get("mean") is not None else "state"
+            # Measurements have an hourly mean, minimum and maximum: a summary.
+            if (mean := row.get("mean")) is not None:
+                summary: dict[str, Any] = {
+                    "series": f"reading:{statistic_id}",
+                    "start": iso(dt_util.utc_from_timestamp(row["start"])),
+                    "mean": mean,
+                }
+                low, high = row.get("min"), row.get("max")
+                if low is not None and high is not None and low <= mean <= high:
+                    summary["min"], summary["max"] = low, high
+                if unit := units.get(statistic_id):
+                    summary["unit"] = unit  # dropped before sending; kept for the fallback
+                summaries.append(summary)
+                continue
+            # Meters have the reading at the hour's end, sent as an event.
+            which = "state"
             if (value := row.get(which)) is None:
                 continue
             event: dict[str, Any] = {
@@ -252,5 +303,23 @@ def _read_statistics(
             if unit := units.get(statistic_id):
                 event["unit"] = unit
             events.append(event)
+    summaries.sort(key=lambda s: s["start"])
     events.sort(key=lambda e: e["time"])
+    return summaries, events
+
+
+def _as_events(summaries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Summaries as the events an older Horae takes: the hourly mean as a reading."""
+    events = []
+    for s in summaries:
+        event: dict[str, Any] = {
+            "time": s["start"],
+            "source": SOURCE,
+            "entity": s["series"].removeprefix("reading:"),
+            "value": s["mean"],
+            "attributes": {"statistic": "mean", "period": "hour"},
+        }
+        if "unit" in s:
+            event["unit"] = s["unit"]
+        events.append(event)
     return events

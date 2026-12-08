@@ -28,6 +28,7 @@ from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .actions import ActionRunner
+from .aliases import Renames
 from .api import HoraeClient, HoraeError
 from .backfill import Backfill
 from .connector import Registration, connector_spec
@@ -85,6 +86,7 @@ class HoraeRuntime:
     system_events: SystemEvents | None
     registration: Registration
     actions: ActionRunner | None = None
+    renames: Renames | None = None
 
     def wake_actions(self) -> None:
         """Look for due actions now, if carrying them out is turned on."""
@@ -219,6 +221,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HoraeConfigEntry) -> boo
     forwarder = Forwarder(hass, entry, client, selection, options.get(CONF_BUFFER_SIZE, DEFAULT_BUFFER_SIZE))
     topology = TopologySync(hass, entry, client, selection)
     backfill = Backfill(hass, entry, client, selection)
+    renames = Renames(hass, entry, client, selection)
     system_events = (
         SystemEvents(hass, entry, forwarder)
         if options.get(CONF_SYSTEM_EVENTS, DEFAULT_SYSTEM_EVENTS)
@@ -230,6 +233,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HoraeConfigEntry) -> boo
     # token still starts re-authentication.
     await coordinator.async_config_entry_first_refresh()
     await backfill.async_load()
+    await renames.async_load()
 
     # Carrying out actions is off unless the user turned it on, and then only
     # for the entities they listed.
@@ -253,12 +257,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: HoraeConfigEntry) -> boo
         lambda: coordinator.data.roles,
     )
     entry.runtime_data = HoraeRuntime(
-        client, selection, coordinator, forwarder, topology, backfill, system_events, registration, actions
+        client,
+        selection,
+        coordinator,
+        forwarder,
+        topology,
+        backfill,
+        system_events,
+        registration,
+        actions,
+        renames,
     )
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     registration.async_start()
     forwarder.async_start()
+    renames.async_start()
     if system_events:
         await system_events.async_start()
     if actions:
@@ -306,6 +320,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: HoraeConfigEntry) -> bo
     if runtime.system_events:
         runtime.system_events.async_stop()
     runtime.topology.async_stop()
+    if runtime.renames:
+        runtime.renames.async_stop()
     await runtime.backfill.async_stop()
     await runtime.forwarder.async_stop()
     return True
@@ -315,5 +331,5 @@ async def async_remove_entry(hass: HomeAssistant, entry: HoraeConfigEntry) -> No
     """Delete what was stored for the entry."""
     from homeassistant.helpers.storage import Store
 
-    for name in ("topology", "versions", "backfill", "actions"):
+    for name in ("topology", "versions", "backfill", "actions", "aliases"):
         await Store(hass, 1, f"horae.{entry.entry_id}.{name}").async_remove()

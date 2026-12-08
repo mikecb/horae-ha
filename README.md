@@ -59,7 +59,8 @@ Horae's own entities are never sent back to it.
 | Entities and topology | `POST /v1/entities`, `POST /v1/relations` | Each entity with its kind (below), area, integration, device and, where known, MAC and IP address; plus the devices, areas and integrations it refers to. Sent at startup and whenever a registry changes. A relation that stops holding is withdrawn. |
 | Registration | `POST /v1/connectors` | What this integration does, and the entities Horae may ask it to set: exactly your allow-list. Sent at startup, every five minutes, and when the options change. |
 | System events | `POST /v1/events` | Starts and stops, version changes (core, OS, add-ons, anything with an `update` entity), config entry failures, retries and reloads, and warnings and errors from the log. Can be turned off. |
-| History | `POST /v1/backfill` | See below. |
+| History | `POST /v1/backfill`, `POST /v1/summaries` | See below. |
+| Renames | `POST /v1/aliases` | When a forwarded entity's id is changed, so its history in Horae moves to the new id. Kept until Horae has it, across outages and restarts, in order. |
 
 Each entity is declared with a kind from Horae's connector contract, because the
 kind decides which levers apply to it:
@@ -100,9 +101,18 @@ changes.
 ### Back-fill
 
 The `horae.backfill` action sends recorder history for the selected entities,
-oldest first. Periods the recorder has purged come from hourly long-term
-statistics (`"resolution": "statistics"`); the rest from full-resolution states
-(`"resolution": "state"`).
+oldest first. Periods the recorder still has states for are sent as full-resolution
+states (`"resolution": "state"`). Before that, history comes from the hourly
+long-term statistics, which the recorder keeps indefinitely by default:
+
+- a measurement's hourly mean, minimum and maximum go to `POST /v1/summaries`,
+  which Horae keeps for years in its hourly and daily summaries;
+- a meter's hourly reading goes as an event (`"resolution": "statistics"`).
+
+So a back-fill can reach back years: set `days` as far as you want history, up to
+3650. Horae skips summaries older than it keeps hourly ones (five years by
+default) and hours it already has events for. A Horae from before summaries were
+added is sent the means as events instead.
 
 ```yaml
 action: horae.backfill

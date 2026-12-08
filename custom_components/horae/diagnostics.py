@@ -53,6 +53,11 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             "logs_suppressed": runtime.system_events.logs_suppressed if runtime.system_events else 0,
         },
         "backfill": runtime.backfill.job,
+        "renames": {
+            "pending": runtime.renames.pending if runtime.renames else [],
+            "sent": runtime.renames.sent if runtime.renames else 0,
+            "last_error": runtime.renames.last_error if runtime.renames else None,
+        },
         "objectives": len(data.objectives),
         "recommendations": {rec_id: rec["status"] for rec_id, rec in data.recommendations.items()},
         "actions": {
