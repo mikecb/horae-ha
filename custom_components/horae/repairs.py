@@ -25,13 +25,20 @@ from homeassistant.util import dt as dt_util
 from .api import HoraeError, HoraeRequestError
 from .const import CONF_ACTION_ENTITIES, CONF_ACTIONS_ENABLED, DOMAIN
 from .coordinator import HoraeData
-from .wording import describe_actions, describe_recommendation
+from .wording import MONTHS, WEEKDAYS, describe_actions, describe_calendar, describe_recommendation
+
+DIRECTIONS = ["either", "increases", "decreases"]
+RATIONALE = "Proposed by a person in Home Assistant."
 
 HEADINGS = {
     "open": "Horae recommends: {title}",
     "accepted": "Accepted, to be done: {title}",
     "approved": "Home Assistant is carrying out: {title}",
 }
+
+
+def _choices(names: tuple[str, ...], first: int) -> list[selector.SelectOptionDict]:
+    return [selector.SelectOptionDict(value=str(i + first), label=n) for i, n in enumerate(names)]
 
 
 def _issue_id(entry: ConfigEntry, rec_id: int) -> str:
@@ -80,6 +87,9 @@ class RecommendationFlow(RepairsFlow):
         self._reported = 0
         # The start of the schedule a person was shown, which approving names.
         self._shown_start: str | None = None
+        self._proposed: list[str] = []  # causes offered in this dialog
+        self._series: list[str] | None = None
+        self._error = ""  # why Horae refused the last cause offered
 
     @property
     def _runtime(self) -> Any:
@@ -142,13 +152,14 @@ class RecommendationFlow(RepairsFlow):
             if deciding
             else "The Horae token in use cannot decide on recommendations: that needs the approve role."
         )
+        offer, offered = self._offer(rec)
         if rec["status"] == "approved":
             mine = [a for a in data.actions if a["recommendation_id"] == rec["id"]]
             note = "\n\n".join(p for p in ("**Still to do:**\n" + describe_actions(mine), cannot) if p)
             return self._menu(rec, ["cancel"] if deciding else [], note)
         if rec["status"] == "accepted":
-            options = ["done"] if deciding else []
-            notes = [cannot]
+            options = offer + (["done"] if deciding else [])
+            notes = [offered, cannot]
             if rec.get("kind") == "test" and rec.get("hypothesis_id") is not None and data.can("propose"):
                 options.insert(0, "report")
                 notes.insert(
@@ -158,9 +169,21 @@ class RecommendationFlow(RepairsFlow):
                 )
             return self._menu(rec, options, "\n\n".join(n for n in notes if n))
         if not deciding:
-            return self._menu(rec, [], cannot)
+            return self._menu(rec, offer, "\n\n".join(n for n in (offered, cannot) if n))
         approvable, note = self._can_approve(rec)
-        return self._menu(rec, (["approve"] if approvable else []) + ["accept", "reject"], note)
+        options = (["approve"] if approvable else []) + offer + ["accept", "reject"]
+        return self._menu(rec, options, "\n\n".join(n for n in (offered, note) if n))
+
+    def _offer(self, rec: dict[str, Any]) -> tuple[list[str], str]:
+        """Where Horae asks for more causes, offer a way to propose one, and say
+        what has been proposed in this dialog so far."""
+        if rec.get("kind") != "investigate" or not rec.get("rival_set_id"):
+            return [], ""
+        if not self._runtime.coordinator.data.can("propose"):
+            return [], "The Horae token in use cannot propose causes: that needs the propose role."
+        if not self._proposed:
+            return ["propose"], ""
+        return ["propose"], "**Proposed in this dialog:**\n" + "\n".join(f"- {t}" for t in self._proposed)
 
     def _menu(self, rec: dict[str, Any], options: list[str], note: str) -> FlowResult:
         return self.async_show_menu(
@@ -261,6 +284,211 @@ class RecommendationFlow(RepairsFlow):
             return failed
         self._runtime.wake_actions()  # putting the device back is itself an action
         return self.async_create_entry(data={})
+
+    # Proposing a cause
+
+    async def async_step_propose(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        rec = self._rec
+        if rec is None:
+            return self.async_abort(reason="gone")
+        return self.async_show_menu(
+            step_id="propose",
+            menu_options=["propose_calendar", "propose_state", "propose_series", "propose_words", "init"],
+            description_placeholders={"title": rec["title"]},
+        )
+
+    async def _offer_hypothesis(
+        self, user_input: dict[str, Any], condition: dict[str, Any], title: str
+    ) -> dict[str, str]:
+        """Send one hypothesis. Returns form errors, empty if Horae took it."""
+        body: dict[str, Any] = {
+            "title": (user_input.get("title") or "").strip() or title,
+            "condition": condition,
+            "lag_min_seconds": 0,
+            "lag_max_seconds": int(user_input.get("lag_minutes") or 0) * 60,
+            "rationale": RATIONALE,
+            "source": "user",
+        }
+        if user_input.get("direction") in ("increases", "decreases"):
+            body["direction"] = user_input["direction"]
+        try:
+            await self._runtime.client.add_hypothesis(self._rec["rival_set_id"], body)
+        except HoraeRequestError as exc:
+            self._error = exc.detail or str(exc)
+            return {"base": "refused"}
+        except HoraeError as exc:
+            self._error = str(exc)
+            return {"base": "refused"}
+        self._proposed.append(body["title"])
+        await self._runtime.coordinator.async_request_refresh()
+        return {}
+
+    def _common(self, lag: bool = True) -> dict[Any, Any]:
+        fields: dict[Any, Any] = {
+            vol.Required("direction", default="either"): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=DIRECTIONS, translation_key="direction")
+            ),
+        }
+        if lag:
+            fields[vol.Optional("lag_minutes", default=0)] = selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0, max=1440, step=5, unit_of_measurement="min")
+            )
+        fields[vol.Optional("title")] = selector.TextSelector()
+        return fields
+
+    def _show_cause(self, step_id: str, schema: dict[Any, Any], user_input, errors, note: str = ""):
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(schema), user_input or {}),
+            errors=errors,
+            description_placeholders={
+                "title": self._rec["title"],
+                "error": self._error,
+                "note": note,
+            },
+        )
+
+    async def async_step_propose_calendar(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """A cause outside the house: the season, the day of the week, daylight."""
+        if self._rec is None:
+            return self.async_abort(reason="gone")
+        allowed = self._runtime.coordinator.data.health.get("calendar") or {}
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            condition: dict[str, Any] = {"kind": "calendar"}
+            if user_input.get("months"):
+                condition["months"] = sorted(int(m) for m in user_input["months"])
+            if user_input.get("weekdays"):
+                condition["weekdays"] = sorted(int(d) for d in user_input["weekdays"])
+            daylight = user_input.get("daylight", "any")
+            if daylight in ("above", "below"):
+                condition[f"daylight_{daylight}"] = float(user_input.get("daylight_hours") or 12)
+            if user_input.get("sun", "any") in ("up", "down"):
+                condition["sun"] = user_input["sun"]
+            if len(condition) == 1:
+                errors["base"] = "nothing_chosen"
+            elif not (
+                errors := await self._offer_hypothesis(user_input, condition, describe_calendar(condition))
+            ):
+                return await self.async_step_init()
+        schema: dict[Any, Any] = {
+            vol.Optional("months"): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        selector.SelectOptionDict(value=str(i + 1), label=m) for i, m in enumerate(MONTHS)
+                    ],
+                    multiple=True,
+                )
+            ),
+            vol.Optional("weekdays"): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[
+                        selector.SelectOptionDict(value=str(i), label=d) for i, d in enumerate(WEEKDAYS)
+                    ],
+                    multiple=True,
+                )
+            ),
+        }
+        if allowed.get("day_length"):
+            schema[vol.Required("daylight", default="any")] = selector.SelectSelector(
+                selector.SelectSelectorConfig(options=["any", "above", "below"], translation_key="daylight")
+            )
+            schema[vol.Optional("daylight_hours", default=12)] = selector.NumberSelector(
+                selector.NumberSelectorConfig(min=0, max=24, step=0.5, unit_of_measurement="h")
+            )
+        if allowed.get("sun"):
+            schema[vol.Required("sun", default="any")] = selector.SelectSelector(
+                selector.SelectSelectorConfig(options=["any", "up", "down"], translation_key="sun")
+            )
+        note = (
+            ""
+            if allowed.get("day_length")
+            else "Day length and the sun can be offered once Horae is told where the site is "
+            "(HORAE_LATITUDE and HORAE_LONGITUDE)."
+        )
+        return self._show_cause("propose_calendar", {**schema, **self._common()}, user_input, errors, note)
+
+    async def async_step_propose_state(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """A cause in the house: an entity in a state."""
+        if self._rec is None:
+            return self.async_abort(reason="gone")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            entity, state = user_input["entity"], user_input["state"].strip()
+            condition = {"kind": "state", "entity": entity, "state": state}
+            if not (errors := await self._offer_hypothesis(user_input, condition, f"{entity} is {state}")):
+                return await self.async_step_init()
+        schema = {
+            vol.Required("entity"): selector.EntitySelector(),
+            vol.Required("state"): selector.TextSelector(),
+            **self._common(),
+        }
+        return self._show_cause("propose_state", schema, user_input, errors)
+
+    async def async_step_propose_series(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """A cause among everything Horae receives: a series above or below a level."""
+        if self._rec is None:
+            return self.async_abort(reason="gone")
+        if self._series is None:
+            try:
+                self._series = sorted(s["id"] for s in await self._runtime.client.series())
+            except HoraeError as exc:
+                return self.async_abort(reason="failed", description_placeholders={"error": str(exc)})
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            series, side, level = user_input["series"], user_input["side"], float(user_input["level"])
+            condition = {"kind": "exceeds", "series": series, side: level}
+            words = "above" if side == "above" else "below"
+            if not (
+                errors := await self._offer_hypothesis(user_input, condition, f"{series} {words} {level:g}")
+            ):
+                return await self.async_step_init()
+        schema = {
+            vol.Required("series"): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=self._series, custom_value=True, mode=selector.SelectSelectorMode.DROPDOWN
+                )
+            ),
+            vol.Required("side", default="above"): selector.SelectSelector(
+                selector.SelectSelectorConfig(options=["above", "below"], translation_key="side")
+            ),
+            vol.Required("level"): selector.NumberSelector(
+                selector.NumberSelectorConfig(mode=selector.NumberSelectorMode.BOX, step="any")
+            ),
+            **self._common(),
+        }
+        return self._show_cause("propose_series", schema, user_input, errors)
+
+    async def async_step_propose_words(self, user_input: dict[str, Any] | None = None) -> FlowResult:
+        """An idea in words, for Horae's language model to write down as hypotheses."""
+        if self._rec is None:
+            return self.async_abort(reason="gone")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            text = user_input["text"].strip()
+            try:
+                answer = await self._runtime.client.suggest(self._rec["rival_set_id"], text)
+            except HoraeRequestError as exc:
+                self._error = exc.detail or str(exc)
+                errors["base"] = "refused"
+            except HoraeError as exc:
+                self._error = str(exc)
+                errors["base"] = "refused"
+            else:
+                pending = answer.get("llm") == "pending"
+                self._proposed.append(
+                    f"“{text}”: "
+                    + (
+                        "Horae is writing it down as hypotheses to test."
+                        if pending
+                        else "kept as a note. Horae has no language model to turn it into a test, "
+                        "so propose it as a condition if you can."
+                    )
+                )
+                await self._runtime.coordinator.async_request_refresh()
+                return await self.async_step_init()
+        schema = {vol.Required("text"): selector.TextSelector(selector.TextSelectorConfig(multiline=True))}
+        return self._show_cause("propose_words", schema, user_input, errors)
 
     async def async_step_report(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         """Report one stretch of a deliberate test."""

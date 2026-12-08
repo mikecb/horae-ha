@@ -227,6 +227,33 @@
         "relevant": "Urgent or relevant: touching any objective",
         "informational": "All anomalies"
       }
+    },
+    "direction": {
+      "options": {
+        "either": "Either way",
+        "increases": "Makes it go up",
+        "decreases": "Makes it go down"
+      }
+    },
+    "daylight": {
+      "options": {
+        "any": "Any length of day",
+        "above": "Days longer than",
+        "below": "Days shorter than"
+      }
+    },
+    "sun": {
+      "options": {
+        "any": "Sun up or down",
+        "up": "While the sun is up",
+        "down": "While the sun is down"
+      }
+    },
+    "side": {
+      "options": {
+        "above": "Above",
+        "below": "Below"
+      }
     }
   },
   "issues": {
@@ -242,6 +269,7 @@
               "accept": "Accept: I will do it myself",
               "reject": "Reject: do not suggest this again",
               "report": "Report a stretch of the test",
+              "propose": "Propose a cause",
               "done": "Mark as done",
               "cancel": "Stop this plan",
               "leave": "Decide later"
@@ -267,11 +295,68 @@
               "since": "From",
               "until": "Until"
             }
+          },
+          "propose": {
+            "title": "Propose a cause",
+            "description": "For: {title}. What might be behind it? Horae tests whatever you propose against history, like every other cause.",
+            "menu_options": {
+              "propose_calendar": "The time of year, the day or daylight",
+              "propose_state": "Something in Home Assistant being in a state",
+              "propose_series": "A reading Horae receives being above or below a level",
+              "propose_words": "Describe it in words",
+              "init": "Back"
+            }
+          },
+          "propose_calendar": {
+            "title": "A cause outside the house",
+            "description": "For: {title}. Choose when the cause holds; everything chosen must hold at once. A season is judged only once it has come round enough times: until then Horae shows how strongly it goes with the effect but does not call it supported.\n\n{note}",
+            "data": {
+              "months": "Months",
+              "weekdays": "Days of the week",
+              "daylight": "Length of day",
+              "daylight_hours": "Hours of daylight",
+              "sun": "The sun",
+              "direction": "Which way it moves the effect",
+              "lag_minutes": "How long the effect may take to follow",
+              "title": "Name (optional)"
+            }
+          },
+          "propose_state": {
+            "title": "Something in Home Assistant",
+            "description": "For: {title}. The cause holds while this entity is in this state, as Home Assistant names it (for example on, open or heat). The entity must be one Home Assistant sends to Horae.",
+            "data": {
+              "entity": "Entity",
+              "state": "State",
+              "direction": "Which way it moves the effect",
+              "lag_minutes": "How long the effect may take to follow",
+              "title": "Name (optional)"
+            }
+          },
+          "propose_series": {
+            "title": "A reading above or below a level",
+            "description": "For: {title}. Any series Horae receives, from Home Assistant or anything else that sends it data.",
+            "data": {
+              "series": "Series",
+              "side": "When it is",
+              "level": "Level",
+              "direction": "Which way it moves the effect",
+              "lag_minutes": "How long the effect may take to follow",
+              "title": "Name (optional)"
+            }
+          },
+          "propose_words": {
+            "title": "Describe it in words",
+            "description": "For: {title}. Say what you think is behind it, for example \"the birds sing more once the days get long\". Horae keeps your words with the question and, if it has a language model, writes them down as hypotheses to test, in your name. The model only writes the idea down; the test decides.",
+            "data": {
+              "text": "Your idea"
+            }
           }
         },
         "error": {
           "until_before_since": "The end must be after the start.",
-          "in_future": "The stretch must already be over."
+          "in_future": "The stretch must already be over.",
+          "refused": "Horae did not accept it: {error}",
+          "nothing_chosen": "Choose at least one month, day, length of day or position of the sun."
         },
         "abort": {
           "gone": "Horae no longer makes this recommendation.",

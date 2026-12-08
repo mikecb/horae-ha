@@ -143,7 +143,11 @@ def needed_role(method: str, parts: list[str]) -> tuple[str, ...]:
             return ("ingest", "execute")
         case ["events" | "backfill" | "entities" | "relations"]:
             return ("ingest",)
-        case ["anomalies", _, "investigate"] | ["interventions"]:
+        case (
+            ["anomalies", _, "investigate"]
+            | ["interventions"]
+            | ["rival-sets", _, "hypotheses" | "suggestions"]
+        ):
             return ("propose",)
         case ["actions", _, "claim" | "result"]:
             return ("execute",)
@@ -204,6 +208,12 @@ class FakeHorae:
         self.entities: dict[str, dict[str, Any]] = {}
         self.relations: set[tuple[str, str, str]] = set()
         self.investigated: list[int] = []
+        self.series = [
+            {"id": "reading:sensor.outdoor_temperature", "events": 100},
+            {"id": "template:4", "events": 9},
+        ]
+        self.hypotheses: list[dict[str, Any]] = []  # offered to rival sets
+        self.suggestions: list[dict[str, Any]] = []
         self.stream: bytes | None = None  # what /v1/stream sends before closing
         self.reject: Callable[[dict[str, Any]], bool] = lambda event: False
         for method in ("get", "post", "delete"):
@@ -235,6 +245,10 @@ class FakeHorae:
             return self._respond(method, url, 404, {"detail": "not found"})
         except Conflict as exc:
             return self._respond(method, url, 409, {"detail": str(exc)})
+        except Refused as exc:
+            return self._respond(method, url, 422, {"detail": str(exc)})
+        except StopIteration:
+            return self._respond(method, url, 404, {"detail": "no such rival set"})
         if isinstance(result, int):
             return self._respond(method, url, result, {"detail": "invalid"} if result >= 400 else None)
         return self._respond(method, url, 200, result)
@@ -280,6 +294,27 @@ class FakeHorae:
                 return {"name": "ha", **body, "online": True}
             case ("GET", "objectives"):
                 return self.objectives
+            case ("GET", "series"):
+                return self.series
+            case ("POST", "rival-sets", set_id, "hypotheses"):
+                found = next(rs for rs in self.rival_sets if rs["id"] == int(set_id))
+                condition = body["condition"]
+                # As the real server: day length needs the site's location.
+                if "daylight_above" in condition and not (self.health.get("calendar") or {}).get(
+                    "day_length"
+                ):
+                    raise Refused("day length and the sun need the site's latitude: set HORAE_LATITUDE")
+                self.hypotheses.append({"rival_set_id": int(set_id), **body})
+                return found
+            case ("POST", "rival-sets", set_id, "suggestions"):
+                next(rs for rs in self.rival_sets if rs["id"] == int(set_id))
+                self.suggestions.append({"rival_set_id": int(set_id), **body})
+                llm = "pending" if (self.health.get("llm") or {}).get("backend") else "not_configured"
+                return {
+                    "rival_set_id": int(set_id),
+                    "note": {"source": "user", "text": body["text"]},
+                    "llm": llm,
+                }
             case ("GET", "recommendations"):
                 # As the real server: approved recommendations cannot be listed.
                 if q.get("status", "open") not in ("open", "accepted", "rejected", "done", "withdrawn"):
@@ -353,6 +388,10 @@ class FakeHorae:
 
 
 class Conflict(Exception):
+    pass
+
+
+class Refused(Exception):
     pass
 
 

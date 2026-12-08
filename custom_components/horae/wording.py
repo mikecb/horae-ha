@@ -208,3 +208,34 @@ def describe_actions(actions: list[dict[str, Any]]) -> str:
             what += " (putting it back)"
         lines.append(f"- {at}: {what} [{a.get('status')}]")
     return "\n".join(lines) or "No actions."
+
+
+MONTHS = (
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+)  # fmt: skip
+WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def _names(numbers: list[int], names: tuple[str, ...], offset: int) -> str:
+    words = [names[n - offset] for n in sorted(numbers)]
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + f" or {words[-1]}"
+
+
+def describe_calendar(condition: dict[str, Any]) -> str:
+    """A calendar condition in words, as a title for the hypothesis."""
+    parts = []
+    if condition.get("months"):
+        parts.append(f"in {_names(condition['months'], MONTHS, 1)}")
+    if condition.get("weekdays"):
+        parts.append(f"on {_names(condition['weekdays'], WEEKDAYS, 0)}")
+    if condition.get("hour_from") is not None:
+        parts.append(f"from {condition['hour_from']:02d}:00 to {condition['hour_to'] % 24:02d}:00")
+    if condition.get("daylight_above") is not None:
+        parts.append(f"with more than {number(condition['daylight_above'])} hours of daylight")
+    if condition.get("daylight_below") is not None:
+        parts.append(f"with less than {number(condition['daylight_below'])} hours of daylight")
+    if condition.get("sun"):
+        parts.append("while the sun is up" if condition["sun"] == "up" else "while the sun is down")
+    text = " ".join(parts) or "at any time"
+    return text[0].upper() + text[1:]
