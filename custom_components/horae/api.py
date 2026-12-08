@@ -116,6 +116,23 @@ class HoraeClient:
             timeout=INGEST_TIMEOUT,
         )
 
+    async def post_summaries(self, summaries: list[dict[str, Any]]) -> dict[str, Any]:
+        """Hourly summaries of readings, for the hours Horae has no events for.
+
+        Raises HoraeRequestError(404) if the server is too old to take them."""
+        return await self._request(
+            "POST",
+            "/summaries",
+            body={"resolution": "hour", "summaries": summaries},
+            timeout=INGEST_TIMEOUT,
+        )
+
+    async def add_alias(self, old: str, new: str) -> dict[str, Any]:
+        """Say an entity was renamed, so its history in Horae follows it.
+
+        Raises HoraeRequestError(404) if the server is too old to take it."""
+        return await self._request("POST", "/aliases", body={"old": old, "new": new})
+
     async def post_entities(self, entities: list[dict[str, Any]]) -> dict[str, Any]:
         return await self._request("POST", "/entities", body={"entities": entities})
 

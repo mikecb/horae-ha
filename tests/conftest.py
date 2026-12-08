@@ -141,7 +141,7 @@ def needed_role(method: str, parts: list[str]) -> tuple[str, ...]:
     match parts:
         case ["connectors"]:
             return ("ingest", "execute")
-        case ["events" | "backfill" | "entities" | "relations"]:
+        case ["events" | "backfill" | "entities" | "relations" | "summaries" | "aliases"]:
             return ("ingest",)
         case (
             ["anomalies", _, "investigate"]
@@ -205,6 +205,8 @@ class FakeHorae:
         self.results: list[dict[str, Any]] = []
         self.events: list[dict[str, Any]] = []
         self.backfills: list[dict[str, Any]] = []
+        self.summaries: list[dict[str, Any]] = []
+        self.aliases: dict[str, str] = {}  # old id: the id it goes by now
         self.entities: dict[str, dict[str, Any]] = {}
         self.relations: set[tuple[str, str, str]] = set()
         self.investigated: list[int] = []
@@ -294,6 +296,21 @@ class FakeHorae:
                 return {"name": "ha", **body, "online": True}
             case ("GET", "objectives"):
                 return self.objectives
+            case ("POST", "summaries"):
+                if body.get("resolution") != "hour" or any(
+                    set(s) - SUMMARY_FIELDS for s in body["summaries"]
+                ):
+                    return 422
+                self.summaries.extend(body["summaries"])
+                return {"stored": len(body["summaries"]), "skipped": 0}
+            case ("POST", "aliases"):
+                # As the real server: renames are followed, and a cycle is refused.
+                old, new = body["old"], body["new"]
+                final = self.aliases.get(new, new)
+                if final == old or old in self.aliases:
+                    raise Conflict(f"{old!r} cannot be renamed to {new!r}")
+                self.aliases = {k: (final if v == old else v) for k, v in self.aliases.items()} | {old: final}
+                return {"old": old, "new": final, "events": 0, "summaries": 0}
             case ("GET", "series"):
                 return self.series
             case ("POST", "rival-sets", set_id, "hypotheses"):
@@ -387,6 +404,9 @@ class FakeHorae:
         return [e for e in self.events if e.get("entity") == entity]
 
 
+SUMMARY_FIELDS = {"series", "start", "mean", "min", "max", "count"}
+
+
 class Conflict(Exception):
     pass
 
@@ -403,6 +423,8 @@ def fast():
         patch("custom_components.horae.forwarder.BACKOFF_MIN", 0.01),
         patch("custom_components.horae.forwarder.BACKOFF_MAX", 0.02),
         patch("custom_components.horae.backfill.BACKOFF_MIN", 0.01),
+        patch("custom_components.horae.aliases.BACKOFF_MIN", 0.01),
+        patch("custom_components.horae.aliases.ALIAS_RETRY_ABSENT", 0.05),
         patch("custom_components.horae.topology.TOPOLOGY_DEBOUNCE", 0.01),
         patch("custom_components.horae.actions.ACTION_POLL_INTERVAL", 0.02),
         patch("custom_components.horae.coordinator.STREAM_RETRY_MIN", 30),

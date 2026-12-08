@@ -68,11 +68,15 @@ async def test_backfill_sends_states_and_statistics(recorder_mock, hass, horae, 
     assert [e["state"] for e in states if e["entity"] == "climate.main"] == ["heat"]
     assert not any(e["entity"] == "light.hall" for e in horae.backfills)
 
-    statistics = [e for e in horae.backfills if e["resolution"] == "statistics"]
-    assert [e["value"] for e in statistics] == [15.0, 16.0, 17.0]
-    assert statistics[0]["time"] == first_hour.isoformat()
-    assert statistics[0]["unit"] == "°C"
-    assert statistics[0]["attributes"] == {"statistic": "mean", "period": "hour"}
+    # A measurement's long-term statistics go to Horae's hourly summaries.
+    assert [s["mean"] for s in horae.summaries] == [15.0, 16.0, 17.0]
+    assert horae.summaries[0] == {
+        "series": f"reading:{ENTITY}",
+        "start": first_hour.isoformat(),
+        "mean": 15.0,
+    }
+    assert not [e for e in horae.backfills if e["resolution"] == "statistics"]
+    assert backfill.job["summaries"] == 3
 
     times = [e["time"] for e in horae.backfills]
     assert times == sorted(times)
@@ -138,3 +142,51 @@ async def test_backfill_from_options_runs_once(recorder_mock, hass, horae, entry
     await hass.async_block_till_done()
     assert not entry.runtime_data.backfill.running
     assert len(horae.backfills) == 5
+
+
+async def test_backfill_sends_statistics_as_events_to_an_older_horae(recorder_mock, hass, horae, entry):
+    hass.config_entries.async_update_entry(entry, options={CONF_SYSTEM_EVENTS: False})
+    await setup(hass, entry)
+    hass.states.async_set(ENTITY, "20.0", {"unit_of_measurement": "°C"})
+    first_hour = import_old_statistics(hass, days_ago=30, hours=3)
+    await async_wait_recording_done(hass)
+    horae.old = True  # no /v1/summaries
+
+    await hass.services.async_call(DOMAIN, "backfill", {"days": 90}, blocking=True)
+    backfill = entry.runtime_data.backfill
+    await wait_for(lambda: backfill.job["status"] == "done", timeout=30)
+
+    statistics = [e for e in horae.backfills if e["resolution"] == "statistics"]
+    assert [e["value"] for e in statistics] == [15.0, 16.0, 17.0]
+    assert statistics[0]["time"] == first_hour.isoformat()
+    assert statistics[0]["unit"] == "°C"
+    assert statistics[0]["attributes"] == {"statistic": "mean", "period": "hour"}
+    assert horae.summaries == [] and backfill.job["summaries"] == 0
+
+
+async def test_minimum_and_maximum_go_with_the_mean(recorder_mock, hass, horae, entry):
+    hass.config_entries.async_update_entry(entry, options={CONF_SYSTEM_EVENTS: False})
+    await setup(hass, entry)
+    hass.states.async_set(ENTITY, "20.0", {"unit_of_measurement": "°C"})
+    start = (dt_util.utcnow() - timedelta(days=30)).replace(minute=0, second=0, microsecond=0)
+    async_import_statistics(
+        hass,
+        StatisticMetaData(
+            has_mean=True,
+            has_sum=False,
+            name=None,
+            source="recorder",
+            statistic_id=ENTITY,
+            unit_of_measurement="°C",
+            mean_type=1,
+            unit_class="temperature",
+        ),
+        [StatisticData(start=start, mean=15.0, min=14.0, max=16.5)],
+    )
+    await async_wait_recording_done(hass)
+    await hass.services.async_call(DOMAIN, "backfill", {"days": 90}, blocking=True)
+    backfill = entry.runtime_data.backfill
+    await wait_for(lambda: backfill.job["status"] == "done", timeout=30)
+    assert horae.summaries == [
+        {"series": f"reading:{ENTITY}", "start": start.isoformat(), "mean": 15.0, "min": 14.0, "max": 16.5}
+    ]

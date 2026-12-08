@@ -58,6 +58,9 @@ BACKFILL_WINDOW_HOURS = 3
 BACKFILL_STATISTICS_WINDOW_DAYS = 7
 BACKFILL_CHUNK = 5000
 
+# Renamed entities. A server too old to take them is asked again this often.
+ALIAS_RETRY_ABSENT = 3600.0
+
 # Registering as a connector. Horae counts one silent for fifteen minutes as gone.
 REGISTER_INTERVAL = 300.0
 REGISTER_RETRY = 30.0
