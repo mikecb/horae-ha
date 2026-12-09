@@ -298,7 +298,7 @@
           },
           "propose": {
             "title": "Propose a cause",
-            "description": "For: {title}. What might be behind it? Horae tests whatever you propose against history, like every other cause.",
+            "description": "For: {title}. What might be behind it? Horae tests whatever you propose against history, like every other cause.\n\n{note}",
             "menu_options": {
               "propose_calendar": "The time of year, the day or daylight",
               "propose_state": "Something in Home Assistant being in a state",

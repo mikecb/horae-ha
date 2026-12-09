@@ -36,6 +36,12 @@ HEADINGS = {
     "approved": "Home Assistant is carrying out: {title}",
 }
 
+# Shown in the propose menu when Horae is too old for every kind of cause.
+OLD_SERVER_NOTE = (
+    "This Horae is too old to take causes outside the house, such as the time of year, "
+    "or ideas in words. Update Horae to offer them."
+)
+
 
 def _choices(names: tuple[str, ...], first: int) -> list[selector.SelectOptionDict]:
     return [selector.SelectOptionDict(value=str(i + first), label=n) for i, n in enumerate(names)]
@@ -291,10 +297,20 @@ class RecommendationFlow(RepairsFlow):
         rec = self._rec
         if rec is None:
             return self.async_abort(reason="gone")
+        # Causes outside the house, and ideas in words, came to Horae together;
+        # a server from before then says nothing of the calendar in its health,
+        # and refuses both.
+        recent = "calendar" in self._runtime.coordinator.data.health
+        options = ["propose_state", "propose_series", "init"]
+        if recent:
+            options = ["propose_calendar", *options[:2], "propose_words", "init"]
         return self.async_show_menu(
             step_id="propose",
-            menu_options=["propose_calendar", "propose_state", "propose_series", "propose_words", "init"],
-            description_placeholders={"title": rec["title"]},
+            menu_options=options,
+            description_placeholders={
+                "title": rec["title"],
+                "note": "" if recent else OLD_SERVER_NOTE,
+            },
         )
 
     async def _offer_hypothesis(

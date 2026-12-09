@@ -35,6 +35,7 @@ HEALTH = {
     "actions": {"mode": "approve", "halted": False, "in_progress": 0},
     "objectives": {"ok": 1, "at_risk": 1, "breached": 0, "unknown": 0},
     "syslog": {"enabled": True},
+    "calendar": {"day_length": False, "sun": False},
 }
 
 ANOMALY = {

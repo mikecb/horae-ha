@@ -155,3 +155,11 @@ def test_describe_calendar():
         "From 22:00 to 00:00 while the sun is down"
     )
     assert describe_calendar({"daylight_below": 9.5}) == "With less than 9.5 hours of daylight"
+
+
+async def test_an_older_horae_is_offered_only_what_it_takes(hass, horae, entry):
+    del horae.health["calendar"]  # from before causes outside the house
+    manager, result = await ready(hass, horae, entry)
+    result = await choose(manager, result, "propose")
+    assert result["menu_options"] == ["propose_state", "propose_series", "init"]
+    assert "too old" in result["description_placeholders"]["note"]
