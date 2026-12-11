@@ -123,6 +123,32 @@ async def test_recommendation_becomes_a_repair_and_an_event(hass, horae, entry):
     assert events[-1].data["action"] == "closed"
 
 
+async def test_a_repair_goes_when_its_anomaly_closes(hass, horae, entry):
+    horae.anomalies = [copy.deepcopy(ANOMALY)]
+    horae.rival_sets = [copy.deepcopy(RIVAL_SET)]
+    horae.recommendations = {21: copy.deepcopy(RECOMMENDATION)}
+    await setup(hass, entry)
+    assert issue_for(hass, entry) is not None
+
+    # Horae keeps the recommendation open, but there is nothing to ask now.
+    horae.anomalies = []
+    await refresh(hass, entry)
+    assert issue_for(hass, entry) is None
+    state = hass.states.get("sensor.horae_horae_test_8750_open_recommendations")
+    assert state.state == "1"
+
+    # One a person has accepted stays, so they can report and finish it.
+    horae.recommendations[21]["status"] = "accepted"
+    await refresh(hass, entry)
+    assert issue_for(hass, entry).translation_placeholders["heading"].startswith("Accepted")
+
+    # A recommendation not about an anomaly is shown as before.
+    horae.recommendations = {21: copy.deepcopy(RECOMMENDATION)}
+    horae.rival_sets = [{**copy.deepcopy(RIVAL_SET), "anomaly_id": None}]
+    await refresh(hass, entry)
+    assert issue_for(hass, entry) is not None
+
+
 async def test_dialog_shows_the_whole_recommendation(hass, horae, entry):
     horae.recommendations = {21: copy.deepcopy(RECOMMENDATION)}
     hass.config_entries.async_update_entry(entry, options=QUIET)
@@ -198,6 +224,7 @@ async def test_reject(hass, horae, entry):
 
 async def test_approval_is_offered_only_for_an_allowed_entity(hass, horae, entry):
     horae.recommendations = {21: copy.deepcopy(RECOMMENDATION)}
+    horae.anomalies = [copy.deepcopy(ANOMALY)]
     horae.rival_sets = [rival_set_about_the_fan()]
     hass.config_entries.async_update_entry(
         entry, options={**QUIET, CONF_ACTIONS_ENABLED: True, CONF_ACTION_ENTITIES: ["switch.other"]}
@@ -210,6 +237,7 @@ async def test_approval_is_offered_only_for_an_allowed_entity(hass, horae, entry
 
 async def test_approve_shows_the_plan_first_and_calls_nothing_until_confirmed(hass, horae, entry):
     horae.recommendations = {21: copy.deepcopy(RECOMMENDATION)}
+    horae.anomalies = [copy.deepcopy(ANOMALY)]
     horae.rival_sets = [rival_set_about_the_fan()]
     horae.plan = [action(31, "test", "on"), action(32, "restore", "off")]
     hass.states.async_set("fan.attic", "off")

@@ -15,7 +15,7 @@ from custom_components.horae.const import (
     DOMAIN,
 )
 
-from .conftest import RECOMMENDATION, SCHEDULE, TOKEN, URL, VERSION, action, setup, wait_for
+from .conftest import ANOMALY, RECOMMENDATION, SCHEDULE, TOKEN, URL, VERSION, action, setup, wait_for
 from .test_deciding import open_dialog, rival_set_about_the_fan
 
 QUIET = {CONF_SYSTEM_EVENTS: False}
@@ -120,6 +120,7 @@ async def test_a_missing_role_is_not_a_refused_token(hass, horae, entry):
 async def test_without_approve_the_dialog_only_informs(hass, horae, entry):
     horae.roles -= {"approve"}
     horae.recommendations = {21: copy.deepcopy(RECOMMENDATION)}
+    horae.anomalies = [copy.deepcopy(ANOMALY)]
     horae.rival_sets = [rival_set_about_the_fan()]
     hass.config_entries.async_update_entry(
         entry, options={**QUIET, CONF_ACTIONS_ENABLED: True, CONF_ACTION_ENTITIES: ["fan.attic"]}

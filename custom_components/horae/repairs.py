@@ -45,12 +45,33 @@ def _issue_id(entry: ConfigEntry, rec_id: int) -> str:
     return f"{entry.entry_id}_recommendation_{rec_id}"
 
 
+def _alert_has_ended(rec: dict[str, Any], data: HoraeData) -> bool:
+    """Whether an open recommendation is about an anomaly that has since closed.
+
+    Horae keeps re-testing an anomaly's causes after it ends, so it may keep
+    such a recommendation open for a long time. It stays in Horae and on the
+    recommendations sensor; it just does not ask a person for anything here.
+    One a person has already accepted or approved is always shown."""
+    if rec.get("status") != "open":
+        return False
+    rival_set = data.rival_sets.get(rec.get("rival_set_id")) or {}
+    anomaly_id = rival_set.get("anomaly_id")
+    if anomaly_id is None:
+        return False  # a schedule, a question a person asked, or a set not listed
+    return anomaly_id not in {a.get("id") for a in data.anomalies}
+
+
 @callback
 def sync_issues(hass: HomeAssistant, entry: ConfigEntry, data: HoraeData) -> None:
-    """One issue per recommendation waiting on a person; none for the rest."""
+    """One issue per recommendation waiting on a person, while the anomaly it
+    is about is still open; none for the rest."""
     if not data.reachable:
         return
-    wanted = {_issue_id(entry, rec_id): rec for rec_id, rec in data.recommendations.items()}
+    wanted = {
+        _issue_id(entry, rec_id): rec
+        for rec_id, rec in data.recommendations.items()
+        if not _alert_has_ended(rec, data)
+    }
     registry = ir.async_get(hass)
     prefix = f"{entry.entry_id}_recommendation_"
     for domain, issue_id in list(registry.issues):
