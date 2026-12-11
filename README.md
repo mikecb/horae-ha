@@ -149,6 +149,12 @@ added together: seconds outside a comfort band and kilowatt-hours are not the sa
 thing. An effect counted in seconds is shown as a duration, such as *+1.5 hours
 outside its bounds*.
 
+A repair is shown only while the anomaly it is about is open. Horae keeps testing
+an anomaly's causes after it ends, so it may keep the recommendation open; it still
+counts on the recommendations sensor, but no longer asks you for anything. One you
+have accepted or approved stays until it is finished, and one that is not about an
+anomaly, such as a schedule, is always shown.
+
 When Horae runs a learned decision model, the repair also shows that model's view:
 the chance it gives this recommendation of being the one to take next. Unless Horae
 has let the model rank recommendations, that is advice beside Horae's own order,

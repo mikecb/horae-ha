@@ -7,7 +7,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from custom_components.horae.const import CONF_SYSTEM_EVENTS
 from custom_components.horae.wording import describe_calendar
 
-from .conftest import RECOMMENDATION, RIVAL_SET, setup
+from .conftest import ANOMALY, RECOMMENDATION, RIVAL_SET, setup
 
 QUIET = {CONF_SYSTEM_EVENTS: False}
 
@@ -25,6 +25,7 @@ INVESTIGATE = {
 
 
 async def ready(hass, horae, entry):
+    horae.anomalies = [copy.deepcopy(ANOMALY)]
     horae.rival_sets = [copy.deepcopy(RIVAL_SET)]
     horae.recommendations = {22: copy.deepcopy(INVESTIGATE), 21: copy.deepcopy(RECOMMENDATION)}
     hass.config_entries.async_update_entry(entry, options=QUIET)
