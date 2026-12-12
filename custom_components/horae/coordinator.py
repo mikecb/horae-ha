@@ -19,6 +19,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .api import HoraeAuthError, HoraeClient, HoraeConnectionError, HoraeError, HoraeRequestError
 from .const import (
+    CONF_PEOPLE,
     DEFAULT_NOTIFY,
     DOMAIN,
     EVENT_ANOMALY,
@@ -49,10 +50,30 @@ class HoraeData:
     # The token's roles, from GET /v1/whoami. None if the server does not say,
     # in which case every token may do everything.
     roles: frozenset[str] | None = None
+    # Whether the token fronts people: then it approves only by naming the
+    # person who clicked, and `roles` (what it may do by itself) lacks approve.
+    fronts: bool = False
+    # For a token that fronts people: what it may do for each person the
+    # options name. A name Horae does not know may do nothing.
+    people: dict[str, frozenset[str]] = field(default_factory=dict)
 
     def can(self, role: str) -> bool:
-        """Whether the token holds a role, as far as is known."""
+        """Whether the token holds a role by itself, as far as is known."""
         return self.roles is None or role in self.roles
+
+    def may_approve(self, person: str | None) -> bool:
+        """Whether a decision can be recorded for this person (the Horae
+        person a Home Assistant user is, or None)."""
+        if not self.fronts:
+            return self.can("approve")
+        return person is not None and "approve" in self.people.get(person, frozenset())
+
+    @property
+    def anyone_may_approve(self) -> bool:
+        """Whether anybody can decide from Home Assistant."""
+        if not self.fronts:
+            return self.can("approve")
+        return any("approve" in roles for roles in self.people.values())
 
     @property
     def actions_mode(self) -> str:
@@ -66,12 +87,24 @@ class HoraeData:
 IMPORTANCE = {"urgent": 1, "relevant": 2, "informational": 3}
 
 
-async def _whoami(client: HoraeClient) -> frozenset[str] | None:
+async def _whoami(client: HoraeClient) -> dict[str, Any] | None:
     try:
-        return frozenset((await client.whoami()).get("roles", []))
+        return await client.whoami()
     except HoraeRequestError as exc:
         if exc.status in (404, 405):
             return None  # an older Horae, where every token may do everything
+        raise
+
+
+async def _person_roles(client: HoraeClient, person: str) -> frozenset[str]:
+    """What the token may do for a person it names. Horae refuses a name it
+    does not know, which may then do nothing."""
+    try:
+        return frozenset((await client.whoami(person)).get("roles", []))
+    except HoraeRequestError as exc:
+        if exc.status in (400, 403):
+            _LOGGER.warning("Horae does not accept %r as a person: %s", person, exc.detail)
+            return frozenset()
         raise
 
 
@@ -126,7 +159,7 @@ class HoraeCoordinator(DataUpdateCoordinator[HoraeData]):
                 accepted,
                 approved,
                 dispatched,
-                roles,
+                me,
             ) = await asyncio.gather(
                 client.health(),
                 client.open_anomalies(),
@@ -144,6 +177,12 @@ class HoraeCoordinator(DataUpdateCoordinator[HoraeData]):
             # through the actions of their plans.
             for rec_id in {a["recommendation_id"] for a in actions} - set(recommendations):
                 recommendations[rec_id] = await client.recommendation(rec_id)
+            fronts = bool((me or {}).get("fronts"))
+            names = sorted(set((self.config_entry.options.get(CONF_PEOPLE) or {}).values()))
+            people: dict[str, frozenset[str]] = {}
+            if fronts:
+                roles = await asyncio.gather(*(_person_roles(client, n) for n in names))
+                people = dict(zip(names, roles, strict=True))
         except HoraeAuthError as exc:
             raise ConfigEntryAuthFailed(str(exc)) from exc
         except HoraeError as exc:
@@ -160,7 +199,9 @@ class HoraeCoordinator(DataUpdateCoordinator[HoraeData]):
             objectives={o["id"]: o for o in objectives},
             recommendations=recommendations,
             actions=actions,
-            roles=roles,
+            roles=None if me is None else frozenset(me.get("roles", [])),
+            fronts=fronts,
+            people=people,
         )
 
     def _announce(self, anomalies: list[dict[str, Any]]) -> None:

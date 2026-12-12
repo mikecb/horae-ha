@@ -41,8 +41,21 @@ Give Home Assistant a token of its own, so Horae's audit log shows what it did.
 On the Horae machine, make one and paste the entry it prints into the access file:
 
 ```sh
-horae token --name home-assistant --roles read,ingest,propose,execute,approve
+horae token --name home-assistant --roles read,ingest,propose,execute,approve --fronts
 ```
+
+### Who decides
+
+With `--fronts` the token approves nothing by itself: each decision (accepting,
+rejecting or approving a recommendation, cancelling a plan, the stop switch) names
+the Horae person who clicked, and Horae's audit log records it as, say,
+`person:mike via home-assistant`. Declare each person in Horae's access file, then
+link each Home Assistant user to theirs under **Configure → People**; a name Horae
+does not know is refused there. A user with no person linked is not offered those
+decisions, and the `horae.decide_recommendation` action refuses a call made by no
+one in particular, such as an automation's.
+
+A token without `--fronts` still decides as itself, and the names are not sent.
 
 Needs Home Assistant 2026.2 or later. CI tests against 2026.2 and the current release.
 
@@ -337,6 +350,7 @@ a tag that does not match. HACS offers users the latest release.
 | `coordinator.py` | Polling, the stream, events and notifications. |
 | `repairs.py` | Recommendations as repairs, and their dialog. |
 | `actions.py` | Carrying out approved actions against the allow-list. |
+| `people.py` | Which Horae person a Home Assistant user is, for each decision. |
 | `wording.py` | How a hypothesis is put into words. |
 
 ## Licence
