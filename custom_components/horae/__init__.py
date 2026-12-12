@@ -65,6 +65,7 @@ from .const import (
 )
 from .coordinator import HoraeCoordinator
 from .forwarder import Forwarder
+from .people import approver
 from .repairs import remove_issues, sync_issues
 from .selection import Selection
 from .system_events import SystemEvents
@@ -156,9 +157,14 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         """Accept or reject a recommendation, or say it is done. Approving one
         for Home Assistant to carry out is done only in its repair dialog."""
         entry = _entry_for(call)
+        # Recorded as the person who called it; an automation is no one.
+        person = approver(entry, call.context.user_id)
         try:
             result = await entry.runtime_data.client.decide(
-                call.data[ATTR_RECOMMENDATION_ID], call.data[ATTR_DECISION], call.data.get(ATTR_NOTE)
+                call.data[ATTR_RECOMMENDATION_ID],
+                call.data[ATTR_DECISION],
+                call.data.get(ATTR_NOTE),
+                person=person,
             )
         except HoraeError as exc:
             raise HomeAssistantError(f"Horae did not record the decision: {exc}") from exc

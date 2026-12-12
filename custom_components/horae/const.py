@@ -24,6 +24,12 @@ CONF_BUFFER_SIZE = "buffer_size"
 CONF_NOTIFY = "notify"
 CONF_ACTIONS_ENABLED = "actions_enabled"
 CONF_ACTION_ENTITIES = "action_entities"
+# Which Horae person each Home Assistant user is: {user id: person name}.
+CONF_PEOPLE = "people"
+
+# A token that fronts people names the person who clicked in this header on
+# every approving call (Horae's docs/access.md, People).
+PERSON_HEADER = "X-Horae-Person"
 
 # Which anomalies raise a notification, by Horae's importance. Each level
 # includes those before it.

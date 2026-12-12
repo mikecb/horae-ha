@@ -188,6 +188,11 @@ class FakeHorae:
         self.token = TOKEN
         self.old = False  # an older server, without the newer endpoints
         self.roles: set[str] = set(ROLES)
+        # A token that fronts people approves only by naming one of `people`
+        # (name: roles) in X-Horae-Person, as the real server's Access.acting.
+        self.fronts = False
+        self.people: dict[str, set[str]] = {}
+        self.decided_by: list[tuple[str, str | None]] = []  # (path, person) of each approving call
         self.connector: dict[str, Any] | None = None  # what the integration registered
         self.registrations = 0
         # As the real server, claims are refused for what was not registered.
@@ -239,8 +244,24 @@ class FakeHorae:
                 return self._respond(method, url, 404)
             return AiohttpClientMockResponse(method, url, status=200, response=self.stream)
         body = json.loads(data) if data else None
-        if not self.old and not set(needed_role(method, path.strip("/").split("/"))) & self.roles:
+        named = (headers or {}).get("X-Horae-Person")
+        roles = set(self.roles)
+        if named is not None:
+            if not self.fronts:
+                return self._respond(
+                    method, url, 403, {"detail": "only a client that fronts people may name one"}
+                )
+            if named not in self.people:
+                return self._respond(method, url, 403, {"detail": f"no person {named!r} is declared"})
+            roles &= self.people[named]
+        elif self.fronts:
+            roles.discard("approve")
+        self._acting = (roles, named)
+        needed = set(needed_role(method, path.strip("/").split("/")))
+        if not self.old and not needed & roles:
             return self._respond(method, url, 403, {"detail": "this token lacks the role"})
+        if needed == {"approve"} and method != "GET":
+            self.decided_by.append((path, named))
         try:
             result = self._handle(method, path, q, body)
         except KeyError:
@@ -287,7 +308,14 @@ class FakeHorae:
             raise KeyError(path)
         match (method, *parts):
             case ("GET", "whoami"):
-                return {"name": "ha", "site": "default", "roles": sorted(self.roles)}
+                roles, named = self._acting
+                return {
+                    "name": f"{named} via ha" if named else "ha",
+                    "site": "default",
+                    "roles": sorted(roles),
+                    "person": named,
+                    "fronts": self.fronts,
+                }
             case ("POST", "connectors"):
                 if body["capabilities"] and "execute" not in self.roles:
                     return 403

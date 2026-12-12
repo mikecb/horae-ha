@@ -4,7 +4,7 @@
   "after_dependencies": ["recorder"],
   "codeowners": ["@mikecb"],
   "config_flow": true,
-  "dependencies": ["persistent_notification", "repairs"],
+  "dependencies": ["http", "persistent_notification", "repairs"],
   "documentation": "https://github.com/mikecb/horae-ha",
   "integration_type": "service",
   "iot_class": "local_push",

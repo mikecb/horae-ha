@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 from .api import HoraeError, HoraeRequestError
 from .const import CONF_ACTION_ENTITIES, CONF_ACTIONS_ENABLED, DOMAIN
 from .coordinator import HoraeData
+from .people import NOT_MAPPED, person_of, request_user
 from .wording import MONTHS, WEEKDAYS, describe_actions, describe_calendar, describe_recommendation
 
 DIRECTIONS = ["either", "increases", "decreases"]
@@ -111,10 +112,36 @@ class RecommendationFlow(RepairsFlow):
         self._proposed: list[str] = []  # causes offered in this dialog
         self._series: list[str] | None = None
         self._error = ""  # why Horae refused the last cause offered
+        # The Home Assistant user deciding, from the request that opened the
+        # dialog: a decision is recorded as theirs.
+        self._user_id = request_user()
 
     @property
     def _runtime(self) -> Any:
         return self._entry.runtime_data
+
+    @property
+    def _person(self) -> str | None:
+        """The person to name on a decision: only for a token that fronts people."""
+        self._user_id = request_user() or self._user_id
+        if not self._runtime.coordinator.data.fronts:
+            return None
+        return person_of(self._entry, self._user_id)
+
+    def _cannot_decide(self, data: HoraeData) -> str:
+        """Why the person here cannot decide on recommendations, if they cannot."""
+        if not data.fronts:
+            return (
+                ""
+                if data.can("approve")
+                else ("The Horae token in use cannot decide on recommendations: that needs the approve role.")
+            )
+        person = self._person
+        if person is None:
+            return NOT_MAPPED
+        if not data.may_approve(person):
+            return f"Horae does not let {person} decide on recommendations: that needs the approve role."
+        return ""
 
     @property
     def _rec(self) -> dict[str, Any] | None:
@@ -166,13 +193,9 @@ class RecommendationFlow(RepairsFlow):
             return self.async_abort(reason="gone")
         data = self._runtime.coordinator.data
         # Deciding needs the approve role and reporting a test the propose
-        # role; offer only what the token can do.
-        deciding = data.can("approve")
-        cannot = (
-            ""
-            if deciding
-            else "The Horae token in use cannot decide on recommendations: that needs the approve role."
-        )
+        # role; offer only what the token, and the person deciding, can do.
+        cannot = self._cannot_decide(data)
+        deciding = not cannot
         offer, offered = self._offer(rec)
         if rec["status"] == "approved":
             mine = [a for a in data.actions if a["recommendation_id"] == rec["id"]]
@@ -226,17 +249,17 @@ class RecommendationFlow(RepairsFlow):
         return self.async_abort(reason="left")
 
     async def async_step_accept(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        return await self._call(self._runtime.client.decide(self._rec_id, "accept")) or (
+        return await self._call(self._runtime.client.decide(self._rec_id, "accept", person=self._person)) or (
             self.async_abort(reason="accepted")
         )
 
     async def async_step_reject(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        return await self._call(self._runtime.client.decide(self._rec_id, "reject")) or (
+        return await self._call(self._runtime.client.decide(self._rec_id, "reject", person=self._person)) or (
             self.async_create_entry(data={})
         )
 
     async def async_step_done(self, user_input: dict[str, Any] | None = None) -> FlowResult:
-        return await self._call(self._runtime.client.decide(self._rec_id, "done")) or (
+        return await self._call(self._runtime.client.decide(self._rec_id, "done", person=self._person)) or (
             self.async_create_entry(data={})
         )
 
@@ -250,7 +273,7 @@ class RecommendationFlow(RepairsFlow):
         schedule = rec.get("kind") == "schedule"
         try:
             self._plan = await self._runtime.client.approve(
-                self._rec_id, self._shown_start if schedule else None
+                self._rec_id, self._shown_start if schedule else None, person=self._person
             )
         except HoraeRequestError as exc:
             if not (schedule and exc.status == 409):
@@ -301,7 +324,7 @@ class RecommendationFlow(RepairsFlow):
     async def async_step_cancel(self, user_input: dict[str, Any] | None = None) -> FlowResult:
         if user_input is None:
             return self.async_show_form(step_id="cancel", data_schema=vol.Schema({}))
-        if failed := await self._call(self._runtime.client.cancel(self._rec_id)):
+        if failed := await self._call(self._runtime.client.cancel(self._rec_id, person=self._person)):
             return failed
         self._runtime.wake_actions()  # putting the device back is itself an action
         return self.async_create_entry(data={})

@@ -20,6 +20,7 @@ from .api import HoraeError
 from .const import CONF_ACTIONS_ENABLED
 from .coordinator import HoraeCoordinator
 from .entity import device_info
+from .people import approver
 
 
 async def async_setup_entry(
@@ -42,9 +43,10 @@ class AllowActionsSwitch(CoordinatorEntity[HoraeCoordinator], SwitchEntity):
     @property
     def available(self) -> bool:
         # With HORAE_ACTIONS=off on the server there is nothing to allow or stop.
-        # Halting and resuming need the approve role.
+        # Halting and resuming need the approve role: for a token that fronts
+        # people, someone who may approve.
         data = self.coordinator.data
-        return data.reachable and data.actions_mode != "off" and data.can("approve")
+        return data.reachable and data.actions_mode != "off" and data.anyone_may_approve
 
     @property
     def is_on(self) -> bool:
@@ -67,8 +69,9 @@ class AllowActionsSwitch(CoordinatorEntity[HoraeCoordinator], SwitchEntity):
 
     async def _set(self, halt: bool) -> None:
         client = self.coordinator.client
+        person = approver(self._entry, self._context.user_id if self._context else None)
         try:
-            await (client.halt() if halt else client.resume())
+            await (client.halt(person=person) if halt else client.resume(person=person))
         except HoraeError as exc:
             raise HomeAssistantError(f"Horae could not be told: {exc}") from exc
         # Halting makes Horae ask for changed devices to be put back; do that now.

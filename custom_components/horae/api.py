@@ -9,6 +9,8 @@ from typing import Any
 import aiohttp
 from homeassistant.helpers.json import json_dumps
 
+from .const import PERSON_HEADER
+
 TIMEOUT = aiohttp.ClientTimeout(total=30)
 INGEST_TIMEOUT = aiohttp.ClientTimeout(total=120)
 
@@ -72,14 +74,16 @@ class HoraeClient:
         body: Any = None,
         params: dict[str, Any] | None = None,
         timeout: aiohttp.ClientTimeout = TIMEOUT,
+        person: str | None = None,
     ) -> Any:
+        headers = {**self._headers, PERSON_HEADER: person} if person else self._headers
         try:
             async with self._session.request(
                 method,
                 f"{self.url}/v1{path}",
                 data=json_dumps(body) if body is not None else None,
                 params=params,
-                headers=self._headers,
+                headers=headers,
                 timeout=timeout,
             ) as resp:
                 if resp.status == 401:
@@ -97,9 +101,10 @@ class HoraeClient:
     async def health(self) -> dict[str, Any]:
         return await self._request("GET", "/health")
 
-    async def whoami(self) -> dict[str, Any]:
-        """The token's name, site and roles."""
-        return await self._request("GET", "/whoami")
+    async def whoami(self, person: str | None = None) -> dict[str, Any]:
+        """The token's name, site and roles, whether it fronts people, and, for
+        a person it names, what it may do for them."""
+        return await self._request("GET", "/whoami", person=person)
 
     async def register(self, spec: dict[str, Any]) -> dict[str, Any]:
         """Say what this connector is and what it can carry out. Also the heartbeat."""
@@ -181,10 +186,18 @@ class HoraeClient:
     async def recommendation(self, rec_id: int) -> dict[str, Any]:
         return await self._request("GET", f"/recommendations/{rec_id}")
 
-    async def decide(self, rec_id: int, verb: str, note: str | None = None) -> dict[str, Any]:
+    # Every call that needs Horae's approve role takes `person`: the Horae
+    # person who decided, named when the token fronts people.
+
+    async def decide(
+        self, rec_id: int, verb: str, note: str | None = None, *, person: str | None = None
+    ) -> dict[str, Any]:
         """Record a decision: accept, reject or done."""
         return await self._request(
-            "POST", f"/recommendations/{rec_id}/{verb}", body={"note": note} if note else None
+            "POST",
+            f"/recommendations/{rec_id}/{verb}",
+            body={"note": note} if note else None,
+            person=person,
         )
 
     async def report_intervention(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -192,16 +205,18 @@ class HoraeClient:
 
     # Actions
 
-    async def approve(self, rec_id: int, start: str | None = None) -> dict[str, Any]:
+    async def approve(
+        self, rec_id: int, start: str | None = None, *, person: str | None = None
+    ) -> dict[str, Any]:
         """Approve a plan. Returns the recommendation and every action it will ask for.
 
         A schedule is planned again at every step, so approving one names the
         plan that was shown by its start."""
         body = {"start": start} if start else None
-        return await self._request("POST", f"/recommendations/{rec_id}/approve", body=body)
+        return await self._request("POST", f"/recommendations/{rec_id}/approve", body=body, person=person)
 
-    async def cancel(self, rec_id: int) -> dict[str, Any]:
-        return await self._request("POST", f"/recommendations/{rec_id}/cancel")
+    async def cancel(self, rec_id: int, *, person: str | None = None) -> dict[str, Any]:
+        return await self._request("POST", f"/recommendations/{rec_id}/cancel", person=person)
 
     async def actions(self, *, status: str | None = None, due: bool = False) -> list[dict[str, Any]]:
         params: dict[str, Any] = {"due": "true"} if due else {}
@@ -221,11 +236,11 @@ class HoraeClient:
             body={"outcome": outcome, "previous_state": previous_state, "note": note},
         )
 
-    async def halt(self) -> dict[str, Any]:
-        return await self._request("POST", "/actions/halt")
+    async def halt(self, *, person: str | None = None) -> dict[str, Any]:
+        return await self._request("POST", "/actions/halt", person=person)
 
-    async def resume(self) -> dict[str, Any]:
-        return await self._request("POST", "/actions/resume")
+    async def resume(self, *, person: str | None = None) -> dict[str, Any]:
+        return await self._request("POST", "/actions/resume", person=person)
 
     async def stream(self) -> AsyncIterator[dict[str, str]]:
         """Yield server-sent events from /v1/stream as {"event": ..., "data": ...}.

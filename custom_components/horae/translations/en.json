@@ -49,7 +49,8 @@
         "menu_options": {
           "forwarding": "What to send to Horae",
           "notifications": "Notifications",
-          "actions": "Carrying out actions"
+          "actions": "Carrying out actions",
+          "people": "People"
         }
       },
       "forwarding": {
@@ -88,7 +89,15 @@
         "data_description": {
           "action_entities": "Switches, fans, lights and toggles only. A request for anything else is refused and reported to Horae."
         }
+      },
+      "people": {
+        "title": "People",
+        "description": "Horae records who decides on each recommendation and plan. Give the name of the Horae person each Home Assistant user is, as declared in Horae's access file. A user left empty cannot decide on recommendations, approve plans or stop actions from Home Assistant.\n\n{fronts}"
       }
+    },
+    "error": {
+      "unknown_person": "Horae has no person of this name for this site.",
+      "cannot_connect": "Could not reach Horae."
     }
   },
   "entity": {
@@ -198,7 +207,7 @@
     },
     "decide_recommendation": {
       "name": "Decide on a recommendation",
-      "description": "Accepts or rejects a recommendation, or marks an accepted one as done. Approving a plan for Home Assistant to carry out is only possible in its repair dialog.",
+      "description": "Accepts or rejects a recommendation, or marks an accepted one as done. Approving a plan for Home Assistant to carry out is only possible in its repair dialog. Where Horae's token fronts people, the decision is recorded as the Horae person linked to the user who calls this, and a call by no linked user is refused.",
       "fields": {
         "recommendation_id": {
           "name": "Recommendation",

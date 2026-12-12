@@ -31,6 +31,7 @@ from .const import (
     CONF_EXCLUDE_ENTITIES,
     CONF_LABELS,
     CONF_NOTIFY,
+    CONF_PEOPLE,
     CONF_SYSTEM_EVENTS,
     CONF_TOKEN,
     CONF_URL,
@@ -157,11 +158,13 @@ class HoraeConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class HoraeOptionsFlow(OptionsFlow):
-    """Three short pages instead of one long one: what to send, when to
-    notify, and what Horae may be allowed to do."""
+    """Short pages instead of one long one: what to send, when to notify,
+    what Horae may be allowed to do, and who each person is to Horae."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="init", menu_options=["forwarding", "notifications", "actions"])
+        return self.async_show_menu(
+            step_id="init", menu_options=["forwarding", "notifications", "actions", "people"]
+        )
 
     def _save(self, cleared: dict[str, Any], user_input: dict[str, Any]) -> ConfigFlowResult:
         # A list the user emptied is left out of user_input, so start from
@@ -275,6 +278,67 @@ class HoraeOptionsFlow(OptionsFlow):
                 ("execute", "carry out actions (it needs the execute role)"),
                 ("approve", "approve plans from Home Assistant (it needs the approve role)"),
             )
-            if not data.can(role)
+            if not (data.anyone_may_approve if role == "approve" else data.can(role))
         ]
         return f"**The token in use cannot {' or '.join(lacking)}.**" if lacking else ""
+
+    async def async_step_people(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Which Horae person each Home Assistant user is. A token that fronts
+        people approves only by naming the person who clicked, so a user with
+        none cannot decide from Home Assistant."""
+        users = [u for u in await self.hass.auth.async_get_users() if not u.system_generated and u.is_active]
+        # The form's fields are the users' names, which are what a person
+        # recognises; two users of one name are told apart by their id.
+        names = [u.name or u.id for u in users]
+        fields = {
+            u.id: name if names.count(name) == 1 else f"{name} ({u.id[:6]})"
+            for u, name in zip(users, names, strict=True)
+        }
+        current = self.config_entry.options.get(CONF_PEOPLE) or {}
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            people = {
+                user_id: person
+                for user_id, field_ in fields.items()
+                if (person := (user_input.get(field_) or "").strip())
+            }
+            errors = await self._check_people(people, fields)
+            if not errors:
+                return self._save({}, {CONF_PEOPLE: people})
+        schema = vol.Schema({vol.Optional(field_): str for field_ in fields.values()})
+        suggested = user_input or {fields[u]: p for u, p in current.items() if u in fields}
+        return self.async_show_form(
+            step_id="people",
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
+            errors=errors,
+            description_placeholders={"fronts": self._fronts_note()},
+        )
+
+    async def _check_people(self, people: dict[str, str], fields: dict[str, str]) -> dict[str, str]:
+        """Ask Horae about each name, where the token fronts people: a name it
+        does not know is refused here rather than at the first decision."""
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        if runtime is None or not runtime.coordinator.data.fronts:
+            return {}
+        errors: dict[str, str] = {}
+        for user_id, person in people.items():
+            try:
+                await runtime.client.whoami(person)
+            except HoraeRequestError as exc:
+                if exc.status not in (400, 403):
+                    raise
+                errors[fields[user_id]] = "unknown_person"
+            except HoraeError:
+                return {"base": "cannot_connect"}
+        return errors
+
+    def _fronts_note(self) -> str:
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        data = runtime.coordinator.data if runtime else None
+        if data is None or data.fronts:
+            return ""
+        return (
+            "**The token in use does not front people, so Horae records decisions as the token's "
+            "own and these names are not sent.** Mark it as fronting people in Horae's access file "
+            "to record who decided."
+        )
