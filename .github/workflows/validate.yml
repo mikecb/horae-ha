@@ -28,3 +28,21 @@ jobs:
       - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main
         with:
           category: integration
+
+  passed:
+    # The one check for branch protection to require. It passes only when every
+    # other job in this workflow has, so a new job needs adding to `needs` here
+    # and nothing changing in the repository's settings.
+    name: Validation passed
+    needs: [hassfest, hacs]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
